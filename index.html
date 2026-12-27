@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#192d24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Survie!">
+<title>Survie!</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101b15;color:white;font:16px system-ui;overscroll-behavior:none}body{display:grid;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none}canvas{display:block;width:min(100vw,133.333dvh);height:auto;max-height:100dvh;touch-action:none;outline:none}#hint{position:fixed;bottom:max(5px,env(safe-area-inset-bottom));left:0;right:0;text-align:center;font-size:12px;color:#b8c2b9;pointer-events:none;display:none}@media(orientation:portrait) and (max-width:700px){#hint{display:block;bottom:15%}}
+
+body{height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+canvas{width:min(calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right)),calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom))*4/3));aspect-ratio:4/3}
+#full{position:fixed;right:max(8px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);height:44px;width:44px;background:#102019b8;color:white;border:1px solid #ffffff60;border-radius:12px;cursor:pointer;touch-action:manipulation}
+#full:hover{background:#30613d}#full svg{vertical-align:middle}
+#tip{position:fixed;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:12px 16px;border-radius:12px;background:#0d211af5;width:min(92vw,460px);font-size:15px;line-height:1.45;pointer-events:none}
+@media(orientation:portrait){#hint{bottom:max(4px,env(safe-area-inset-bottom))}}
+</style>
+</head>
+<body>
+<canvas id="game" width="1200" height="900" aria-label="Survie! survival game. Touch joystick and boost, or use WASD and Shift." tabindex="0"></canvas>
+<div id="hint">Rotate your phone for a larger game view.</div>
+<button type="button" id="full" title="Helskärm (F)" aria-label="Helskärm" aria-pressed="false">
+<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="corners" d="M3 9V3H9 M15 3H21V9 M21 15V21H15 M9 21H3V15"/></svg>
+</button>
+<div id="tip" role="status" hidden></div>
+<script>
+"use strict";
+const W=1200,H=900,canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+const white='#fff', black='#141414', yellow='#ffd700', red='#aa2d2d', blue='#3296ff', brown='#644123', beige='#e5c29f', treeGreen='#194b23';
+const trees=[[100,200],[300,650],[900,200],[1050,700],[700,750],[150,800]];
+const treeHitboxes=trees.map(([x,y])=>({x:x-40,y:y-40,w:80,h:85}));
+const grass=Array.from({length:500},()=>[Math.random()*W,Math.random()*H]);
+const buttons={play:[400,350,400,80],quit:[400,470,400,80],restart:[450,480,300,60],menu:[450,560,300,60],speed:[400,300,400,70],energy:[400,400,400,70],boost:[400,500,400,70]};
+const palettes=[
+ ['#417837','#194b23','#644123','#55913c','#1e411e',white],
+ ['#192d24','#0c1c15','#38291f','#34533d','#0a140f',white],
+ [white,'#1e5037','#644123','#c8d7e1','#b4bec8',black],
+ ['#291b30','#1b151f','#392626','#493143','#140c19',white]
+];
+const audio={};
+for(const name of ['music','coin','click','victory','game_over']){
+ const a=new Audio('sounds/'+name+'.wav'); a.preload='auto';a.volume=name==='music'?.2:.5;
+ audio[name]=a;
+}
+audio.music.loop=true;
+const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+const audioContext=AudioContextClass?new AudioContextClass():null;
+const buffers={}, sources={};
+if(audioContext)for(const name of ['coin','click','victory','game_over']){
+ fetch('sounds/'+name+'.wav').then(r=>{if(!r.ok)throw Error('Missing audio');return r.arrayBuffer();}).then(b=>audioContext.decodeAudioData(b)).then(b=>buffers[name]=b).catch(()=>{});
+}
+function playSound(name){
+ if(name!=='music'&&audioContext&&buffers[name]){
+  const source=audioContext.createBufferSource(), gain=audioContext.createGain();
+  source.buffer=buffers[name];gain.gain.value=.5;source.connect(gain);gain.connect(audioContext.destination);
+  if(!sources[name])sources[name]=new Set();sources[name].add(source);
+  source.onended=()=>sources[name].delete(source);source.start();return;
+ }
+ const a=audio[name];a.currentTime=0;const p=a.play();if(p)p.catch(()=>{});
+}
+function stopSound(name){
+ audio[name].pause();audio[name].currentTime=0;
+ for(const source of sources[name]||[]){try{source.stop();}catch{}}
+}
+let audioUnlocked=false;
+function unlockAudio(){if(audioContext)audioContext.resume().catch(()=>{});audioUnlocked=true;}
+let highScore=0,state='menu',player,enemy,coin,score,money,level,normalSpeed,boostSpeed,energy,maxBoost,enemySpeed,elapsed;
+const joystick={x:135,y:760,r:95,id:null,dx:0,dy:0};
+const boost={x:1055,y:760,r:85,ids:new Set()};
+const keys=new Set();let mouse={x:-100,y:-100};
+function clearControls(){joystick.id=null;joystick.dx=joystick.dy=0;boost.ids.clear();keys.clear();}
+function reset(){player={x:600,y:450,w:50,h:50};enemy={x:200,y:200,w:50,h:50};coin={x:500,y:300,w:20,h:20};score=money=0;level=1;normalSpeed=3;boostSpeed=6;energy=maxBoost=100;enemySpeed=2;elapsed=0;clearControls();}
+reset();
+function overlap(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
+function inRect(p,b){return p.x>=b[0]&&p.x<=b[0]+b[2]&&p.y>=b[1]&&p.y<=b[1]+b[3];}
+function distance(p,q){return Math.hypot(p.x-q.x,p.y-q.y);}
+function position(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};}
+function steer(p){let dx=(p.x-joystick.x)/joystick.r,dy=(p.y-joystick.y)/joystick.r;let d=Math.hypot(dx,dy);if(d>1){dx/=d;dy/=d;}if(d<.12){dx=dy=0;}joystick.dx=dx;joystick.dy=dy;}
+function enter(next){state=next;clearControls();}
+function start(){stopSound('victory');stopSound('game_over');reset();enter('play');playSound('music');playSound('click');}
+function menu(){stopSound('victory');stopSound('game_over');reset();enter('menu');playSound('music');playSound('click');}
+function tap(p,id){
+ if(state==='menu'){
+  if(inRect(p,buttons.play)){start();return;}
+  if(inRect(p,buttons.quit)){playSound('click');stopSound('music');enter('quit');return;}
+ }else if(state==='quit'){menu();return;}
+ else if(state==='over'||state==='won'){
+  if(inRect(p,buttons.restart)){start();return;}
+  if(inRect(p,buttons.menu)){menu();return;}
+ }else if(state==='shop'&&money>=5){
+  if(inRect(p,buttons.speed)){normalSpeed++;boostSpeed=Math.max(boostSpeed,normalSpeed+1);}
+  else if(inRect(p,buttons.energy)){maxBoost+=50;energy=maxBoost;}
+  else if(inRect(p,buttons.boost)){boostSpeed+=2;}
+  else return;
+  money-=5;playSound('click');enter('play');
+ }else if(state==='play'){
+  if(joystick.id===null&&distance(p,joystick)<=joystick.r+12){joystick.id=id;steer(p);}
+  else if(distance(p,boost)<=boost.r+12){boost.ids.add(id);}
+ }
+}
+canvas.addEventListener('pointerdown',e=>{e.preventDefault();canvas.focus({preventScroll:true});unlockAudio();try{canvas.setPointerCapture(e.pointerId);}catch{}tap(position(e),e.pointerId);});
+canvas.addEventListener('pointermove',e=>{mouse=position(e);if(joystick.id===e.pointerId)steer(mouse);});
+function release(e){if(joystick.id===e.pointerId){joystick.id=null;joystick.dx=joystick.dy=0;}boost.ids.delete(e.pointerId);}
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,release);
+window.addEventListener('keydown',e=>{if(['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();keys.add(e.code);}});
+window.addEventListener('keyup',e=>keys.delete(e.code));
+window.addEventListener('blur',clearControls);
+document.addEventListener('visibilitychange',()=>{clearControls();if(document.hidden)audio.music.pause();else if(state==='play'||state==='shop'||state==='menu'){if(audioUnlocked)audio.music.play().catch(()=>{});}});
+function clamp(v,min,max){return Math.max(min,Math.min(max,v));}
+function respawnCoin(){
+ for(let n=0;n<10000;n++){
+  coin.x=Math.floor(Math.random()*1181);coin.y=140+Math.floor(Math.random()*741);
+  let p={x:coin.x+10,y:coin.y+10};
+  if(!treeHitboxes.some(t=>overlap(coin,t))&&!overlap(coin,player)&&!overlap(coin,enemy)&&distance(p,joystick)>joystick.r+24&&distance(p,boost)>boost.r+24)return;
+ }
+}
+function step(){
+ if(state!=='play')return;
+ elapsed+=1/60;
+ const boostPressed=boost.ids.size>0||keys.has('ShiftLeft')||keys.has('ShiftRight');
+ let speed=normalSpeed;
+ if(boostPressed&&energy>0){speed=boostSpeed;energy-=.5;}else if(!boostPressed)energy+=.5;
+ energy=clamp(energy,0,maxBoost);
+ let dx=joystick.dx+Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
+ let dy=joystick.dy+Number(keys.has('KeyS')||keys.has('ArrowDown'))-Number(keys.has('KeyW')||keys.has('ArrowUp'));
+ dx=clamp(dx,-1,1);dy=clamp(dy,-1,1);
+ let old=player.x;player.x=clamp(player.x+dx*speed,0,W-player.w);if(treeHitboxes.some(t=>overlap(player,t)))player.x=old;
+ old=player.y;player.y=clamp(player.y+dy*speed,0,H-player.h);if(treeHitboxes.some(t=>overlap(player,t)))player.y=old;
+ enemy.x=clamp(enemy.x+Math.sign(player.x+player.w/2-enemy.x-enemy.w/2)*enemySpeed,0,W-enemy.w);
+ enemy.y=clamp(enemy.y+Math.sign(player.y+player.h/2-enemy.y-enemy.h/2)*enemySpeed,0,H-enemy.h);
+ if(overlap(player,enemy)){enter('over');stopSound('music');playSound('game_over');return;}
+ if(overlap(player,coin)){
+  score++;money++;highScore=Math.max(score,highScore);playSound('coin');
+  if(score>=20){enter('won');stopSound('music');playSound('victory');return;}
+  if(score%5===0){
+   level++;enemySpeed=level===3?4:3;
+   if(level===4){enemy.w=enemy.h=100;enemy.x=player.x+25>600?50:1000;enemy.y=player.y+25>450?50:700;}
+   enter('shop');
+  }
+  respawnCoin();
+ }
+}
+function rect(c,x,y,w,h,r=0){ctx.fillStyle=c;if(r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();}else ctx.fillRect(x,y,w,h);}
+function circle(c,x,y,r){ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+function ring(c,x,y,r,w=2){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.stroke();}
+function ellipse(c,x,y,w,h){ctx.fillStyle=c;ctx.beginPath();ctx.ellipse(x+w/2,y+h/2,w/2,h/2,0,0,Math.PI*2);ctx.fill();}
+function line(c,x,y,x2,y2,w=2){ctx.strokeStyle=c;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.stroke();}
+function polygon(c,p){ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(...p[0]);for(const pt of p.slice(1))ctx.lineTo(...pt);ctx.closePath();ctx.fill();}
+function text(s,x,y,size,c=white,align='center',bold=false){ctx.font=(bold?'bold ':'')+size+'px Arial, sans-serif';ctx.fillStyle=c;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(s,x,y);}
+function button(b,label,c){rect(c,...b,12);text(label,b[0]+b[2]/2,b[1]+b[3]/2,32,white);}
+function forest(bg,leaf,trunk,grassColour,large=false){rect(bg,0,0,W,H);for(const [x,y] of grass){line(grassColour,x,y,x-4,y-6);line(grassColour,x,y,x,y-9);line(grassColour,x,y,x+4,y-6);}for(const [x,y] of trees){rect(trunk,x-(large?15:10),y,large?30:20,large?60:45);circle(leaf,x,y,large?60:40);}}
+function drawPlayer(){let {x,y}=player;rect(black,x+5,y+20,40,30);rect(beige,x+10,y,30,25);rect(black,x+17,y+10,4,4);rect(black,x+29,y+10,4,4);rect(brown,x+12,y-15,26,15);rect(brown,x+5,y-3,40,5);}
+function drawEnemy(){let {x,y}=enemy;const s=enemy.w/50;ctx.save();ctx.translate(x,y);ctx.scale(s,s);rect(black,5,20,40,30);rect('#781c24',10,0,30,25);rect('#ff0000',15,10,7,4);rect('#ff0000',28,10,7,4);rect(black,20,19,10,3);polygon(black,[[10,5],[level===4?5:10,level===4?-15:-10],[level===4?22:20,5]]);polygon(black,[[level===4?28:30,5],[level===4?45:40,level===4?-15:-10],[40,5]]);ctx.restore();}
+function drawCoin(){let x=coin.x+10,y=coin.y+10;circle('rgba(255,215,0,.15)',x,y,19);circle('rgba(255,215,0,.23)',x,y,15);circle('#b8860b',x,y,10);circle(yellow,x,y,8);ring('#daa520',x,y,6,1);ellipse('#fff5b0',x-5,y-6,5,3);text('$',x,y,12,'#b8860b');}
+function drawControls(){
+ circle('rgba(15,26,20,.78)',joystick.x,joystick.y,joystick.r);ring('rgba(202,225,208,.85)',joystick.x,joystick.y,joystick.r,4);
+ circle('#c8dccd',joystick.x+joystick.dx*joystick.r*.72,joystick.y+joystick.dy*joystick.r*.72,38);
+ circle(boost.ids.size?blue:'rgba(32,85,125,.86)',boost.x,boost.y,boost.r);ring('#d4eaff',boost.x,boost.y,boost.r,4);
+ text('BOOST',boost.x,boost.y,30,white,'center',true);
+}
+function draw(){
+ const [bg,leaf,trunk,g,shadow,fg]=palettes[level-1];forest(bg,leaf,trunk,g);
+ if(state==='menu'||state==='quit'){
+  forest('#192d24','#0c1c15','#38291f','#28412d',true);
+  text('SURVIE!',605,155,116,black,'center',true);text('SURVIE!',600,150,116,yellow,'center',true);
+  text('Four levels. One escape.',600,240,34);
+  if(state==='quit'){text('Tap to return to the menu',600,450,38);return;}
+  button(buttons.play,'PLAY GAME',inRect(mouse,buttons.play)?'#418750':'#30613d');
+  button(buttons.quit,'QUIT',inRect(mouse,buttons.quit)?'#d24141':red);
+  text('Touch joystick + BOOST | WASD + SHIFT',600,650,32);
+  text('High Score: '+highScore,600,750,32,yellow);return;
+ }
+ if(state==='shop'){
+  rect('#192d24',0,0,W,H);text('CHOOSE AN UPGRADE',600,150,56,yellow,'center',true);
+  text('Available coins: '+money,600,220,32);
+  button(buttons.speed,'Speed +1 | 5 coins',treeGreen);button(buttons.energy,'Energy +50 | 5 coins',treeGreen);button(buttons.boost,'Boost speed +2 | 5 coins',treeGreen);
+  text('Next level: '+level,600,650,32);
+  if(level===4)text('FINAL BOSS APPROACHING!',600,720,34,'#ff5050');return;
+ }
+ if(state==='play'){
+  ellipse(shadow,player.x-5,player.y+40,60,20);ellipse(shadow,enemy.x-5,enemy.y+enemy.h-10,enemy.w+10,20);
+  drawPlayer();drawEnemy();drawCoin();
+ }
+ let hud=fg;
+ if(state==='over'){text('GAME OVER!',600,330,64,fg,'center',true);text('Coins collected: '+score+'/20',600,410,34,fg);}
+ if(state==='won'){rect('#142319',0,0,W,H);text('YOU WIN!',600,250,68,yellow,'center',true);text('YOU ESCAPED THE FINAL BOSS!',600,330,35);text('Final time: '+Math.floor(elapsed)+'s',600,390,34);hud=white;}
+ if(state==='over'||state==='won'){button(buttons.restart,'RESTART',red);button(buttons.menu,'MAIN MENU',treeGreen);}
+ text('Time: '+Math.floor(elapsed)+'s',10,26,32,hud,'left');text('Coins: '+score+'/20',10,66,32,hud,'left');
+ text('High Score: '+highScore,1190,26,32,hud,'right');text('Money: '+money,1190,66,32,hud,'right');
+ text(level===4?'FINAL BOSS':'Level: '+level,600,25,32,level===4?'#ff5050':hud,'center',true);
+ rect(black,10,100,200,25,8);if(energy>0)rect(blue,10,100,Math.max(1,energy/maxBoost*200),25,Math.min(8,energy/maxBoost*100));
+ if(state==='play')drawControls();
+}
+let last=performance.now(),acc=0;
+function frame(now){acc+=Math.min(.10,(now-last)/1000);last=now;while(acc>=1/60){if(!document.hidden)step();acc-=1/60;}draw();requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+// Helskärm: använd hela dokumentet så att touchknapparna följer med.
+const fullButton = document.getElementById('full');
+const tip = document.getElementById('tip');
+const root = document.documentElement;
+const installed = () => navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
+const isFull = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+let tipTimer;
+function updateFullButton(){
+ const on = isFull();
+ fullButton.hidden = !on && installed() && !document.fullscreenEnabled && !document.webkitFullscreenEnabled;
+ fullButton.setAttribute('aria-pressed',String(on));
+ fullButton.title = on ? 'Lämna helskärm (F)' : 'Helskärm (F)';
+ fullButton.setAttribute('aria-label',fullButton.title);
+ document.getElementById('corners').setAttribute('d',on ?
+ 'M3 9H9V3 M15 3V9H21 M21 15H15V21 M9 21V15H3' :
+ 'M3 9V3H9 M15 3H21V9 M21 15V21H15 M9 21H3V15');
+ tip.hidden = true;
+ clearControls();
+}
+function showHelp(){
+ const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+ tip.textContent = apple ? 'Öppna i Safari → Dela → Lägg till på hemskärmen. Slå på ”Öppna som webbapp” om valet finns. Starta sedan från ikonen.' : 'Webbläsaren tillåter inte helskärm här. Öppna spellänken direkt eller prova F11 på datorn.';
+ tip.hidden=false;
+ clearTimeout(tipTimer);
+ tipTimer=setTimeout(()=>tip.hidden=true,8500);
+}
+async function toggleFull(){
+ try {
+  if(isFull()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else {
+   const request = root.requestFullscreen || root.webkitRequestFullscreen;
+   if(!request) return showHelp();
+   await request.call(root);
+  }
+  updateFullButton();
+ } catch { showHelp(); }
+}
+fullButton.addEventListener('click',toggleFull);
+window.addEventListener('keydown',e=>{
+ if(e.code==='KeyF' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey){
+  e.preventDefault();toggleFull();
+ }
+});
+for(const event of ['fullscreenchange','webkitfullscreenchange']) document.addEventListener(event,updateFullButton);
+document.addEventListener('fullscreenerror',showHelp);
+updateFullButton();
+</script>
+</body></html>
