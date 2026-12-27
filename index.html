@@ -121,7 +121,7 @@ canvas {
 </head>
 <body>
 <!-- Game canvas, rotation hint and fullscreen button -->
-<canvas id="game" width="1200" height="900" aria-label="Survie! survival game. Touch joystick and boost, or use WASD and Shift." tabindex="0"></canvas>
+<canvas id="game" width="1200" height="900" aria-label="Survie! survival game. Touch joystick, boost and pause, or use WASD, Shift and Escape." tabindex="0"></canvas>
 <div id="hint">Rotate your phone for a larger game view.</div>
 <button type="button" id="full" title="Helskärm (F)" aria-label="Helskärm" aria-pressed="false">
 <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="corners" d="M3 9V3H9 M15 3H21V9 M21 15V21H15 M9 21H3V15"/></svg>
@@ -164,16 +164,43 @@ for (let i = 0; i < 500; i++) {
 // 04. BUTTON POSITIONS
 // ============================================================
 // Each rectangle stores x, y, width and height.
-const buttons = { play: [400, 350, 400, 80], quit: [400, 470, 400, 80], restart: [450, 480, 300, 60], menu: [450, 560, 300, 60], speed: [400, 300, 400, 70], energy: [400, 400, 400, 70], boost: [400, 500, 400, 70] };
+const buttons = {
+    // Main menu
+    play: [400, 350, 400, 80],
+    customize: [400, 450, 400, 80],
+    quit: [400, 550, 400, 80],
+
+    // Character customization
+    hat: [400, 450, 400, 70],
+    shirt: [400, 550, 400, 70],
+    back: [450, 750, 300, 60],
+
+    // Pause menu
+    pause: [535, 55, 130, 48],
+    resume: [400, 300, 400, 80],
+    pauseRestart: [400, 420, 400, 80],
+    pauseMenu: [400, 540, 400, 80],
+
+    // Restart and game over
+    restart: [450, 480, 300, 60],
+    menu: [450, 560, 300, 60],
+
+    // Upgrade shop
+    speed: [400, 300, 400, 70],
+    energy: [400, 400, 400, 70],
+    boost: [400, 500, 400, 70],
+    continue: [450, 780, 300, 60]
+};
 // ============================================================
 // 05. LEVEL THEMES
 // ============================================================
-// One colour palette for each of the four levels.
+// One colour palette for each of the five levels.
 const palettes = [
     ['#417837', '#194b23', '#644123', '#55913c', '#1e411e', white],
     ['#192d24', '#0c1c15', '#38291f', '#34533d', '#0a140f', white],
     [white, '#1e5037', '#644123', '#c8d7e1', '#b4bec8', black],
-    ['#291b30', '#1b151f', '#392626', '#493143', '#140c19', white]
+    ['#291b30', '#1b151f', '#392626', '#493143', '#140c19', white],
+    ['#263e50', '#142e35', '#49372e', '#39586b', '#141e28', white]
 ];
 // ============================================================
 // 06. SOUND AND MUSIC
@@ -240,6 +267,7 @@ let highScore = 0; // Best score during this session
 let state = 'menu'; // Which screen is currently open
 let player; // Player rectangle
 let enemy; // Enemy rectangle
+let enemy2; // Second enemy, used in level 5
 let coin; // Coin rectangle
 let score; // Total coins collected
 let money; // Coins available to spend
@@ -249,7 +277,20 @@ let boostSpeed;
 let energy;
 let maxBoost;
 let enemySpeed;
+let enemy2Speed;
 let elapsed; // Seconds survived
+
+// Character colours (These stay selected when the game restarts.)
+const colours = [black, brown, red, blue, yellow, white];
+let hatIndex = 1;
+let shirtIndex = 0;
+let hatColour = colours[hatIndex];
+let shirtColour = colours[shirtIndex];
+
+// How many coins are needed and how much an upgrade costs.
+const coinsPerLevel = 5;
+const coinsToWin = 25;
+const upgradePrice = 3;
 // ============================================================
 // 08. JOYSTICK AND BOOST SETTINGS
 // ============================================================
@@ -267,6 +308,7 @@ function reset() {
     // x goes right, y goes down. w and h are width and height.
     player = { x: 600, y: 450, w: 50, h: 50 };
     enemy = { x: 200, y: 200, w: 50, h: 50 };
+    enemy2 = { x: 1000, y: 700, w: 50, h: 50 };
     coin = { x: 500, y: 300, w: 20, h: 20 };
 
     score = 0;
@@ -277,6 +319,7 @@ function reset() {
     energy = 100;
     maxBoost = 100;
     enemySpeed = 2;
+    enemy2Speed = 2;
     elapsed = 0;
     clearControls();
 }
@@ -303,10 +346,21 @@ function steer(p) { let dx = (p.x - joystick.x) / joystick.r, dy = (p.y - joysti
 // ============================================================
 // 11. GAME STATES AND MENUS
 // ============================================================
-// Switch between menu, play, shop and end screens.
+// Switch between menu, play, shop, customization, pause and end screens.
 function enter(next) { state = next; clearControls(); }
 function start() { stopSound('victory'); stopSound('game_over'); reset(); enter('play'); playSound('music'); playSound('click'); }
 function menu() { stopSound('victory'); stopSound('game_over'); reset(); enter('menu'); playSound('music'); playSound('click'); }
+
+// Pause or resume without resetting your progress.
+function togglePause() {
+    if (state === 'play') {
+        enter('paused');
+        playSound('click');
+    } else if (state === 'paused') {
+        enter('play');
+        playSound('click');
+    }
+}
 // ============================================================
 // 12. BUTTON CLICKS AND UPGRADES
 // ============================================================
@@ -317,12 +371,40 @@ function tap(p, id) {
             start();
             return;
         }
+        if (inRect(p, buttons.customize)) {
+            enter('customize');
+            playSound('click');
+            return;
+        }
         if (inRect(p, buttons.quit)) {
             playSound('click');
             stopSound('music');
             enter('quit');
             return;
         }
+    }
+    // Character customization: cycle through the six available colours.
+    else if (state === 'customize') {
+        if (inRect(p, buttons.hat)) {
+            hatIndex = (hatIndex + 1) % colours.length;
+            hatColour = colours[hatIndex];
+            playSound('click');
+        }
+        else if (inRect(p, buttons.shirt)) {
+            shirtIndex = (shirtIndex + 1) % colours.length;
+            shirtColour = colours[shirtIndex];
+            playSound('click');
+        }
+        else if (inRect(p, buttons.back)) {
+            enter('menu');
+            playSound('click');
+        }
+    }
+    // Pause menu buttons.
+    else if (state === 'paused') {
+        if (inRect(p, buttons.resume)) togglePause();
+        else if (inRect(p, buttons.pauseRestart)) start();
+        else if (inRect(p, buttons.pauseMenu)) menu();
     }
     else if (state === 'quit') {
         menu();
@@ -338,9 +420,19 @@ function tap(p, id) {
             return;
         }
     }
-    else if (state === 'shop' && money >= 5) {
+    else if (state === 'shop') {
+        // Continue lets you leave the shop even without buying anything.
+        if (inRect(p, buttons.continue)) {
+            enter('play');
+            playSound('click');
+            return;
+        }
+
+        // Buy upgrades only if you have enough money.
+        if (money < upgradePrice) return;
+
         if (inRect(p, buttons.speed)) {
-            normalSpeed++;
+            normalSpeed += 1;
             boostSpeed = Math.max(boostSpeed, normalSpeed + 1);
         }
         else if (inRect(p, buttons.energy)) {
@@ -348,15 +440,22 @@ function tap(p, id) {
             energy = maxBoost;
         }
         else if (inRect(p, buttons.boost)) {
-            boostSpeed += 2;
+            boostSpeed += 1;
         }
-        else
+        else {
             return;
-        money -= 5;
+        }
+
+        money -= upgradePrice;
         playSound('click');
-        enter('play');
+        // Stay in the shop so you can buy more upgrades.
     }
     else if (state === 'play') {
+        // Touch PAUSE on a mobile phone (or click it on a computer).
+        if (inRect(p, buttons.pause)) {
+            togglePause();
+            return;
+        }
         if (joystick.id === null && distance(p, joystick) <= joystick.r + 12) {
             joystick.id = id;
             steer(p);
@@ -382,7 +481,12 @@ function release(e) { if (joystick.id === e.pointerId) {
 } boost.ids.delete(e.pointerId); }
 for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'])
     canvas.addEventListener(ev, release);
-window.addEventListener('keydown', e => { if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+window.addEventListener('keydown', e => {
+    if (e.code === 'Escape' && !e.repeat) {
+        togglePause();
+        return;
+    }
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     e.preventDefault();
     keys.add(e.code);
 } });
@@ -390,7 +494,7 @@ window.addEventListener('keyup', e => keys.delete(e.code));
 window.addEventListener('blur', clearControls);
 document.addEventListener('visibilitychange', () => { clearControls(); if (document.hidden)
     audio.music.pause();
-else if (state === 'play' || state === 'shop' || state === 'menu') {
+else if (['play', 'shop', 'menu', 'customize', 'paused'].includes(state)) {
     if (audioUnlocked)
         audio.music.play().catch(() => { });
 } });
@@ -404,13 +508,26 @@ function respawnCoin() {
         coin.x = Math.floor(Math.random() * 1181);
         coin.y = 140 + Math.floor(Math.random() * 741);
         let p = { x: coin.x + 10, y: coin.y + 10 };
-        if (!treeHitboxes.some(t => overlap(coin, t)) && !overlap(coin, player) && !overlap(coin, enemy) && distance(p, joystick) > joystick.r + 24 && distance(p, boost) > boost.r + 24)
+        if (!treeHitboxes.some(t => overlap(coin, t)) && !overlap(coin, player) && !overlap(coin, enemy) && (level !== 5 || !overlap(coin, enemy2)) && distance(p, joystick) > joystick.r + 24 && distance(p, boost) > boost.r + 24)
             return;
     }
 }
 // ============================================================
 // 15. GAME MECHANICS
 // ============================================================
+// Make an enemy follow the player.
+function chasePlayer(target, speed) {
+    // Compare the centre of the enemy with the centre of the player.
+    if (target.x + target.w / 2 < player.x + player.w / 2) target.x += speed;
+    else if (target.x + target.w / 2 > player.x + player.w / 2) target.x -= speed;
+
+    if (target.y + target.h / 2 < player.y + player.h / 2) target.y += speed;
+    else if (target.y + target.h / 2 > player.y + player.h / 2) target.y -= speed;
+
+    target.x = clamp(target.x, 0, W - target.w);
+    target.y = clamp(target.y, 0, H - target.h);
+}
+
 // Update the game once per simulation step.
 function step() {
     if (state !== 'play')
@@ -446,10 +563,15 @@ function step() {
     if (treeHitboxes.some(t => overlap(player, t)))
         player.y = old;
     // Move the enemy toward the centre of the player.
-    enemy.x = clamp(enemy.x + Math.sign(player.x + player.w / 2 - enemy.x - enemy.w / 2) * enemySpeed, 0, W - enemy.w);
-    enemy.y = clamp(enemy.y + Math.sign(player.y + player.h / 2 - enemy.y - enemy.h / 2) * enemySpeed, 0, H - enemy.h);
-    // Touching the enemy ends the game.
-    if (overlap(player, enemy)) {
+    chasePlayer(enemy, enemySpeed);
+
+    // In level 5, the second enemy also follows the player.
+    if (level === 5) {
+        chasePlayer(enemy2, enemy2Speed);
+    }
+
+    // Touching either enemy ends the game.
+    if (overlap(player, enemy) || (level === 5 && overlap(player, enemy2))) {
         enter('over');
         stopSound('music');
         playSound('game_over');
@@ -461,23 +583,41 @@ function step() {
         money++;
         highScore = Math.max(score, highScore);
         playSound('coin');
-        // Collect 20 coins to win.
-        if (score >= 20) {
+        // Collect 25 coins to win.
+        if (score >= coinsToWin) {
             enter('won');
             stopSound('music');
             playSound('victory');
             return;
         }
         // Every five coins opens the upgrade shop and increases the level.
-        if (score % 5 === 0) {
+        if (score % coinsPerLevel === 0) {
             level++;
-            enemySpeed = level === 3 ? 4 : 3;
-            // The final boss is larger and spawns away from the player.
-            if (level === 4) {
+
+            if (level === 2) {
+                enemySpeed = 2;
+            }
+            else if (level === 3) {
+                enemySpeed = 2.5;
+            }
+            else if (level === 4) {
+                // Boss level: larger enemy, placed away from the player.
+                enemySpeed = 2.5;
                 enemy.w = enemy.h = 100;
                 enemy.x = player.x + 25 > 600 ? 50 : 1000;
                 enemy.y = player.y + 25 > 450 ? 50 : 700;
             }
+            else if (level === 5) {
+                // Final level: two small enemies.
+                enemy.w = enemy.h = 50;
+                enemySpeed = 2;
+                enemy2Speed = 2;
+                enemy.x = 100;
+                enemy.y = 100;
+                enemy2.x = 1000;
+                enemy2.y = 700;
+            }
+
             enter('shop');
         }
         respawnCoin();
@@ -501,7 +641,13 @@ function line(c, x, y, x2, y2, w = 2) { ctx.strokeStyle = c; ctx.lineWidth = w; 
 function polygon(c, p) { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(...p[0]); for (const pt of p.slice(1))
     ctx.lineTo(...pt); ctx.closePath(); ctx.fill(); }
 function text(s, x, y, size, c = white, align = 'center', bold = false) { ctx.font = (bold ? 'bold ' : '') + size + 'px Arial, sans-serif'; ctx.fillStyle = c; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, y); }
-function button(b, label, c) { rect(c, ...b, 12); text(label, b[0] + b[2] / 2, b[1] + b[3] / 2, 32, white); }
+function button(b, label, c) {
+    rect(c, ...b, 12);
+    // Keep long button labels inside the button, regardless of browser font.
+    ctx.font = '32px Arial, sans-serif';
+    const size = Math.min(32, Math.floor(32 * (b[2] - 24) / ctx.measureText(label).width));
+    text(label, b[0] + b[2] / 2, b[1] + b[3] / 2, size, white);
+}
 // ============================================================
 // 17. WORLD AND CHARACTER DESIGN
 // ============================================================
@@ -514,18 +660,51 @@ function forest(bg, leaf, trunk, grassColour, large = false) { rect(bg, 0, 0, W,
     rect(trunk, x - (large ? 15 : 10), y, large ? 30 : 20, large ? 60 : 45);
     circle(leaf, x, y, large ? 60 : 40);
 } }
-function drawPlayer() { let { x, y } = player; rect(black, x + 5, y + 20, 40, 30); rect(beige, x + 10, y, 30, 25); rect(black, x + 17, y + 10, 4, 4); rect(black, x + 29, y + 10, 4, 4); rect(brown, x + 12, y - 15, 26, 15); rect(brown, x + 5, y - 3, 40, 5); }
-function drawEnemy() { let { x, y } = enemy; const s = enemy.w / 50; ctx.save(); ctx.translate(x, y); ctx.scale(s, s); rect(black, 5, 20, 40, 30); rect('#781c24', 10, 0, 30, 25); rect('#ff0000', 15, 10, 7, 4); rect('#ff0000', 28, 10, 7, 4); rect(black, 20, 19, 10, 3); polygon(black, [[10, 5], [level === 4 ? 5 : 10, level === 4 ? -15 : -10], [level === 4 ? 22 : 20, 5]]); polygon(black, [[level === 4 ? 28 : 30, 5], [level === 4 ? 45 : 40, level === 4 ? -15 : -10], [40, 5]]); ctx.restore(); }
+function drawPlayer() {
+    const { x, y } = player;
+    // Shirt, head, eyes and hat.
+    rect(shirtColour, x + 5, y + 20, 40, 30);
+    rect(beige, x + 10, y, 30, 25);
+    rect(black, x + 17, y + 10, 4, 4);
+    rect(black, x + 29, y + 10, 4, 4);
+    rect(hatColour, x + 12, y - 15, 26, 15);
+    rect(hatColour, x + 5, y - 3, 40, 5);
+}
+
+function drawEnemy(target, eyeColour = '#ff0000') {
+    // The boss is twice as large as a normal enemy.
+    const { x, y } = target;
+    const s = target.w / 50;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(s, s);
+
+    rect(black, 5, 20, 40, 30);
+    rect('#781c24', 10, 0, 30, 25);
+    rect(eyeColour, 15, 10, 7, 4);
+    rect(eyeColour, 28, 10, 7, 4);
+    rect(black, 20, 19, 10, 3);
+
+    // Horns
+    if (s === 2) {
+        polygon(black, [[10, 5], [5, -15], [22, 5]]);
+        polygon(black, [[28, 5], [45, -15], [40, 5]]);
+    } else {
+        polygon(black, [[10, 5], [10, -10], [20, 5]]);
+        polygon(black, [[30, 5], [40, -10], [40, 5]]);
+    }
+    ctx.restore();
+}
 function drawCoin() { let x = coin.x + 10, y = coin.y + 10; circle('rgba(255,215,0,.15)', x, y, 19); circle('rgba(255,215,0,.23)', x, y, 15); circle('#b8860b', x, y, 10); circle(yellow, x, y, 8); ring('#daa520', x, y, 6, 1); ellipse('#fff5b0', x - 5, y - 6, 5, 3); text('$', x, y, 12, '#b8860b'); }
 // ============================================================
 // 18. DRAW TOUCH CONTROLS
 // ============================================================
 // Display the joystick and boost button.
 function drawControls() {
-    circle('rgba(15,26,20,.78)', joystick.x, joystick.y, joystick.r);
+    circle('rgba(15,26,20,.52)', joystick.x, joystick.y, joystick.r);
     ring('rgba(202,225,208,.85)', joystick.x, joystick.y, joystick.r, 4);
     circle('#c8dccd', joystick.x + joystick.dx * joystick.r * .72, joystick.y + joystick.dy * joystick.r * .72, 38);
-    circle(boost.ids.size ? blue : 'rgba(32,85,125,.86)', boost.x, boost.y, boost.r);
+    circle(boost.ids.size ? 'rgba(50,150,255,.62)' : 'rgba(32,85,125,.52)', boost.x, boost.y, boost.r);
     ring('#d4eaff', boost.x, boost.y, boost.r, 4);
     text('BOOST', boost.x, boost.y, 30, white, 'center', true);
 }
@@ -541,28 +720,66 @@ function draw() {
         forest('#192d24', '#0c1c15', '#38291f', '#28412d', true);
         text('SURVIE!', 605, 155, 116, black, 'center', true);
         text('SURVIE!', 600, 150, 116, yellow, 'center', true);
-        text('Four levels. One escape.', 600, 240, 34);
+        text('Five levels. One escape.', 600, 240, 34);
         if (state === 'quit') {
             text('Tap to return to the menu', 600, 450, 38);
             return;
         }
         button(buttons.play, 'PLAY GAME', inRect(mouse, buttons.play) ? '#418750' : '#30613d');
+        button(buttons.customize, 'CUSTOMIZE CHARACTER', blue);
         button(buttons.quit, 'QUIT', inRect(mouse, buttons.quit) ? '#d24141' : red);
         text('Touch joystick + BOOST | WASD + SHIFT', 600, 650, 32);
         text('High Score: ' + highScore, 600, 750, 32, yellow);
         return;
     }
+    // Character customization screen.
+    if (state === 'customize') {
+        rect('#192d24', 0, 0, W, H);
+        text('CUSTOMIZE CHARACTER', 600, 150, 56, yellow, 'center', true);
+
+        // A large preview of the player's current colours.
+        rect(shirtColour, 540, 300, 120, 90);
+        rect(beige, 555, 240, 90, 75);
+        rect(black, 576, 270, 12, 12);
+        rect(black, 612, 270, 12, 12);
+        rect(hatColour, 561, 195, 78, 45);
+        rect(hatColour, 540, 231, 120, 15);
+
+        button(buttons.hat, 'CHANGE HAT', treeGreen);
+        button(buttons.shirt, 'CHANGE SHIRT', treeGreen);
+        button(buttons.back, 'BACK', blue);
+        return;
+    }
+
+    // Pause menu. Gameplay and the timer stay frozen.
+    if (state === 'paused') {
+        rect('#192d24', 0, 0, W, H);
+        text('GAME PAUSED', 600, 150, 56, yellow, 'center', true);
+        button(buttons.resume, 'RESUME', treeGreen);
+        button(buttons.pauseRestart, 'RESTART', treeGreen);
+        button(buttons.pauseMenu, 'MAIN MENU', red);
+        text('Press ESC or tap RESUME', 600, 700, 32);
+        return;
+    }
+
     // Upgrade shop pauses normal gameplay.
     if (state === 'shop') {
         rect('#192d24', 0, 0, W, H);
         text('CHOOSE AN UPGRADE', 600, 150, 56, yellow, 'center', true);
         text('Available coins: ' + money, 600, 220, 32);
-        button(buttons.speed, 'Speed +1 | 5 coins', treeGreen);
-        button(buttons.energy, 'Energy +50 | 5 coins', treeGreen);
-        button(buttons.boost, 'Boost speed +2 | 5 coins', treeGreen);
+        // Current stats update immediately after every purchase.
+        text('Speed: ' + normalSpeed, 180, 350, 32);
+        text('Max Energy: ' + maxBoost, 180, 420, 32);
+        text('Boost Speed: ' + boostSpeed, 180, 490, 32);
+
+        const shopButtonColour = money >= upgradePrice ? treeGreen : '#344039';
+        button(buttons.speed, 'Speed +1 | ' + upgradePrice + ' coins', shopButtonColour);
+        button(buttons.energy, 'Energy +50 | ' + upgradePrice + ' coins', shopButtonColour);
+        button(buttons.boost, 'Boost speed +1 | ' + upgradePrice + ' coins', shopButtonColour);
+        button(buttons.continue, 'CONTINUE', blue);
         text('Next level: ' + level, 600, 650, 32);
         if (level === 4)
-            text('FINAL BOSS APPROACHING!', 600, 720, 34, '#ff5050');
+            text('BOSS APPROACHING!', 600, 720, 34, '#ff5050');
         return;
     }
     // Draw characters and shadows during gameplay.
@@ -570,19 +787,22 @@ function draw() {
         ellipse(shadow, player.x - 5, player.y + 40, 60, 20);
         ellipse(shadow, enemy.x - 5, enemy.y + enemy.h - 10, enemy.w + 10, 20);
         drawPlayer();
-        drawEnemy();
+        drawEnemy(enemy);
+        if (level === 5) {
+            drawEnemy(enemy2, red);
+        }
         drawCoin();
     }
     // End screens and restart/menu buttons.
     let hud = fg;
     if (state === 'over') {
         text('GAME OVER!', 600, 330, 64, fg, 'center', true);
-        text('Coins collected: ' + score + '/20', 600, 410, 34, fg);
+        text('Coins collected: ' + score + '/' + coinsToWin, 600, 410, 34, fg);
     }
     if (state === 'won') {
         rect('#142319', 0, 0, W, H);
         text('YOU WIN!', 600, 250, 68, yellow, 'center', true);
-        text('YOU ESCAPED THE FINAL BOSS!', 600, 330, 35);
+        text('YOU ESCAPED ALL FIVE LEVELS!', 600, 330, 35);
         text('Final time: ' + Math.floor(elapsed) + 's', 600, 390, 34);
         hud = white;
     }
@@ -592,15 +812,18 @@ function draw() {
     }
     // HUD: timer, coins, high score, money, level and energy.
     text('Time: ' + Math.floor(elapsed) + 's', 10, 26, 32, hud, 'left');
-    text('Coins: ' + score + '/20', 10, 66, 32, hud, 'left');
+    text('Coins: ' + score + '/' + coinsToWin, 10, 66, 32, hud, 'left');
     text('High Score: ' + highScore, 1190, 26, 32, hud, 'right');
     text('Money: ' + money, 1190, 66, 32, hud, 'right');
-    text(level === 4 ? 'FINAL BOSS' : 'Level: ' + level, 600, 25, 32, level === 4 ? '#ff5050' : hud, 'center', true);
+    text(level === 4 ? 'BOSS LEVEL!' : 'Level: ' + level, 600, 25, 32, level === 4 ? '#ff5050' : hud, 'center', true);
     rect(black, 10, 100, 200, 25, 8);
     if (energy > 0)
         rect(blue, 10, 100, Math.max(1, energy / maxBoost * 200), 25, Math.min(8, energy / maxBoost * 100));
-    if (state === 'play')
+    if (state === 'play') {
         drawControls();
+        rect(treeGreen, ...buttons.pause, 10);
+        text('PAUSE', 600, 79, 24, white, 'center', true);
+    }
 }
 // ============================================================
 // 20. GAME LOOP
