@@ -40,7 +40,7 @@ button{color:white;background:#14241bc9;border:1px solid #ffffff83;border-radius
 </head>
 <body>
 <div id="stage">
-  <canvas id="game" width="1600" height="900" aria-label="Survie! Nine levels. Move using WASD or the joystick, boost with Shift or Boost."></canvas>
+  <canvas id="game" width="1600" height="900" aria-label="Survie! Twelve worlds. Move using WASD or the joystick, boost with Shift or Boost."></canvas>
   <button id="pause" hidden aria-label="Pause game">Ⅱ PAUSE</button>
   <div id="touch">
     <div id="stick" role="application" aria-label="Movement joystick"><div id="knob"></div></div>
@@ -52,7 +52,7 @@ button{color:white;background:#14241bc9;border:1px solid #ffffff83;border-radius
 <div id="status" role="status" hidden></div>
 <script>
 "use strict";
-// SURVIE! — MOBILE EDITION — nine landmark worlds update
+// SURVIE! — MOBILE EDITION — twelve-world boss expansion
 // All game code is included in this file. Keep the existing sounds/ folder and icon.png.
 // The browser helpers below replace Pygame's window, audio, drawing, controls and file saving.
 // The next section contains the game rules and designs from your Python game.
@@ -146,17 +146,18 @@ function readSave(k){try{const raw=localStorage.getItem(PREFIX+k);return raw===n
 function writeSave(k,v){mem[k]=v;try{localStorage.setItem(PREFIX+k,JSON.stringify(v))}catch{storageAvailable=false}}
 function deleteSave(k){delete mem[k];try{localStorage.removeItem(PREFIX+k)}catch{}}
 let high_score=Number(readSave("highscore"))||0;
+let best_time=null;
 const save_file={exists:()=>readSave("progress")!==null};
 function save_high_score(){writeSave("highscore",high_score)}
 function clear_progress(){deleteSave("progress")}
 function save_progress(){
  if(main_menu||settings_menu||customize_menu||game_over||game_won)return;
- writeSave("progress",{level,score,money,normal_speed,boost_speed,boost_energy,max_boost,enemy_speed,enemy2_speed,player:player.toArray(),enemy:enemy.toArray(),enemy2:enemy2.toArray(),coin:coin.toArray(),survival_time,shop_open,high_score});
+ writeSave("progress",{level,score,money,normal_speed,boost_speed,boost_upgrades,boost_energy,max_boost,enemy_speed,enemy2_speed,run_difficulty_index,bossAttackCount,player:player.toArray(),enemy:enemy.toArray(),enemy2:enemy2.toArray(),coin:coin.toArray(),survival_time,shop_open,high_score});
 }
 function load_progress(){
  const d=readSave("progress");
- if(!d||!Number.isInteger(d.level)||d.level<1||d.level>9||!Number.isInteger(d.score)||d.score<0||d.score>45||!["money","normal_speed","boost_speed","boost_energy","max_boost","enemy_speed","enemy2_speed","survival_time"].every(k=>Number.isFinite(d[k]))||!["player","enemy","enemy2","coin"].every(k=>Array.isArray(d[k])&&d[k].length===4&&d[k].every(Number.isFinite)&&d[k][2]>0&&d[k][3]>0)){save_error="Could not load save. Start a new game.";return false}
- level=d.level;update_trees(level);score=d.score;money=d.money;normal_speed=d.normal_speed;player_speed=normal_speed;boost_speed=d.boost_speed;boost_energy=d.boost_energy;max_boost=d.max_boost;enemy_speed=d.enemy_speed;enemy2_speed=d.enemy2_speed;
+ if(!d||!Number.isInteger(d.level)||d.level<1||d.level>worldCount||!Number.isInteger(d.score)||d.score<0||d.score>coinGoal||!["money","normal_speed","boost_speed","boost_energy","max_boost","enemy_speed","enemy2_speed","survival_time"].every(k=>Number.isFinite(d[k]))||!["player","enemy","enemy2","coin"].every(k=>Array.isArray(d[k])&&d[k].length===4&&d[k].every(Number.isFinite)&&d[k][2]>0&&d[k][3]>0)){save_error="Could not load save. Start a new game.";return false}
+ level=d.level;run_difficulty_index=Number.isInteger(d.run_difficulty_index)&&d.run_difficulty_index>=0&&d.run_difficulty_index<difficulties.length?d.run_difficulty_index:1;enemy_move_remainder=enemy2_move_remainder=0;bossAttackCount=Number.isInteger(d.bossAttackCount)?Math.max(0,d.bossAttackCount):0;restoreRunRecord();update_trees(level);score=d.score;money=d.money;normal_speed=d.normal_speed;player_speed=normal_speed;boost_speed=d.boost_speed;boost_upgrades=Number.isInteger(d.boost_upgrades)&&d.boost_upgrades>=0?d.boost_upgrades:0;boost_energy=d.boost_energy;max_boost=d.max_boost;enemy_speed=d.enemy_speed;enemy2_speed=d.enemy2_speed;
  player=new Rect(d.player);enemy=new Rect(d.enemy);enemy2=new Rect(d.enemy2);coin=new Rect(d.coin);for(const r of [player,enemy,enemy2,coin])r.clamp_ip(screen.get_rect());
  // If an old or interrupted save overlaps an obstacle, recover to the nearest free position.
  if(tree_hitboxes.some(t=>player.colliderect(t))){const old=player.topleft;let best=null,dist=Infinity;for(let x=0;x<=WIDTH-player.width;x+=25)for(let y=140;y<=HEIGHT-player.height;y+=25){player.topleft=[x,y];const d2=(x-old[0])**2+(y-old[1])**2;if(d2<dist&&!tree_hitboxes.some(t=>player.colliderect(t))&&!player.colliderect(enemy)&&!(level>=5&&level<=8&&player.colliderect(enemy2))){best=[x,y];dist=d2}}player.topleft=best||old}
@@ -165,11 +166,11 @@ function load_progress(){
 }
 let fullscreenPreference=false;
 function save_settings(){
- const data={hat_style_index,hat_index,shirt_index,eye_index,pattern_index,music_volume,effects_volume,fullscreen:fullscreenPreference};
+ const data={hat_style_index,hat_index,shirt_index,eye_index,pattern_index,music_volume,effects_volume,fullscreen:fullscreenPreference,difficulty_index};
  const snap=JSON.stringify(data);if(snap!==last_saved_settings){writeSave("settings",data);last_saved_settings=snap}
 }
 function load_settings(){
- const d=readSave("settings");if(d){const index=(v,n,def=0)=>Number.isInteger(v)?((v%n)+n)%n:def;hat_style_index=index(d.hat_style_index,hat_styles.length);hat_index=index(d.hat_index,colours.length,1);shirt_index=index(d.shirt_index,colours.length);eye_index=index(d.eye_index,eye_colours.length);pattern_index=index(d.pattern_index,shirt_patterns.length);hat_colour=colours[hat_index];shirt_colour=colours[shirt_index];eye_colour=eye_colours[eye_index];music_volume=Number.isFinite(d.music_volume)?clamp(d.music_volume,0,1):.2;effects_volume=Number.isFinite(d.effects_volume)?clamp(d.effects_volume,0,1):.5;fullscreenPreference=Boolean(d.fullscreen)}
+ const d=readSave("settings");if(d){const index=(v,n,def=0)=>Number.isInteger(v)?((v%n)+n)%n:def;hat_style_index=index(d.hat_style_index,hat_styles.length);hat_index=index(d.hat_index,colours.length,1);shirt_index=index(d.shirt_index,colours.length);eye_index=index(d.eye_index,eye_colours.length);pattern_index=index(d.pattern_index,shirt_patterns.length);hat_colour=colours[hat_index];shirt_colour=colours[shirt_index];eye_colour=eye_colours[eye_index];music_volume=Number.isFinite(d.music_volume)?clamp(d.music_volume,0,1):.2;effects_volume=Number.isFinite(d.effects_volume)?clamp(d.effects_volume,0,1):.5;fullscreenPreference=Boolean(d.fullscreen);difficulty_index=index(d.difficulty_index,difficulties.length,1)}
  apply_audio_settings();
 }
 const standalone=()=>window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
@@ -189,9 +190,9 @@ document.addEventListener("fullscreenchange",()=>{fullscreen=Boolean(document.fu
 // =======================================================
 // GAME CODE — based on your own Pygame project
 // =======================================================
-// GAME VARIABLES AND LEVEL DESIGN (ported from game(6).py)
+// GAME VARIABLES AND LEVEL DESIGN (ported from latest Survie Python project)
 
-let active_slider, back_button, beige, bg, black, blue, boost_button, boost_energy, boost_particles, boost_speed, brown, button_font, clock, coin, coin_font, colours, continue_button, continue_game_button, customize_button, customize_menu, effects_bar, enemy, enemy2, enemy2_speed, enemy_speed, energy_button, eye_button, eye_colour, eye_colours, eye_index, fireball_speed, fireballs, fireflies, font, fullscreen_button, game_over, game_won, grass, grass_colour, ground_patches, hat_button, hat_colour, hat_index, hat_style_button, hat_style_index, hat_styles, last_save_time, last_saved_settings, leaf, level, level_trees, main_menu, max_boost, menu_button, merchant_font, money, mushrooms, music_bar, normal_speed, pattern_button, pattern_index, pause_menu_button, pause_restart_button, pause_start_time, paused, play_button, player, player_speed, portal, quit_button, red, restart_button, resume_button, running, save_error, score, settings_button, settings_menu, shadow, shirt_button, shirt_colour, shirt_index, shirt_patterns, shoot_delay, shoot_timer, shop_open, shop_start_time, snowflakes, speed_button, start_time, survival_time, text_colour, timer_font, title_font, tree_green, tree_hitboxes, trees, trunk, white, yellow;
+let active_slider, back_button, beige, bg, black, blue, boost_button, boost_energy, boost_particles, boost_speed, boost_upgrades, brown, button_font, clock, coin, coin_font, colours, continue_button, continue_game_button, customize_button, customize_menu, difficulties, difficulty_button, difficulty_index, difficulty_multipliers, effects_bar, enemy, enemy2, enemy2_move_remainder, enemy2_speed, enemy_move_remainder, enemy_speed, energy_button, eye_button, eye_colour, eye_colours, eye_index, fireball_speed, fireballs, fireflies, font, fullscreen_button, game_over, game_won, grass, grass_colour, ground_patches, hat_button, hat_colour, hat_index, hat_style_button, hat_style_index, hat_styles, last_save_time, last_saved_settings, leaf, level, level_trees, main_menu, max_boost, menu_button, merchant_font, money, mushrooms, music_bar, normal_speed, pattern_button, pattern_index, pause_menu_button, pause_restart_button, pause_start_time, paused, play_button, player, player_speed, portal, quit_button, red, restart_button, resume_button, run_difficulty_index, running, save_error, score, settings_button, settings_menu, shadow, shirt_button, shirt_colour, shirt_index, shirt_patterns, shoot_delay, shoot_timer, shop_open, shop_start_time, snowflakes, speed_button, start_time, survival_time, text_colour, timer_font, title_font, tree_green, tree_hitboxes, trees, trunk, white, yellow;
 
 // COLOURS
 white = [255, 255, 255];
@@ -214,12 +215,12 @@ clock = pygame.time.Clock();
 // LEVEL PORTAL
 portal = pygame.Rect((CENTER_X - 35), 150, 70, 100);
 // TREE POSITIONS FOR EACH LEVEL
-level_trees = {1: [[100, 200], [300, 650], [900, 200], [1050, 700], [700, 750], [150, 800]], 2: [[200, 300], [450, 200], [950, 150], [1000, 750], [500, 700], [150, 750]], 3: [[150, 200], [350, 450], [200, 750], [850, 350], [1050, 600], [650, 800]], 4: [[250, 250], [950, 250], [250, 700], [950, 700], [400, 450], [800, 450]], 5: [[100, 400], [350, 250], [850, 250], [1100, 400], [350, 750], [850, 750]], 6: [[150, 150], [300, 450], [500, 750], [1000, 250], [900, 600], [1100, 800]], 7: [[200, 200], [1000, 200], [400, 400], [800, 400], [200, 750], [1000, 750]], 8: [[150, 300], [350, 700], [600, 400], [850, 700], [1050, 300], [600, 800]], 9: [[200, 250], [1000, 250], [200, 750], [1000, 750], [400, 600], [800, 600]]};
+level_trees = {1: [[100, 200], [300, 650], [900, 200], [1050, 700], [700, 750], [150, 800]], 2: [[200, 300], [450, 200], [950, 150], [1000, 750], [500, 700], [150, 750]], 3: [[150, 200], [350, 450], [200, 750], [850, 350], [1050, 600], [650, 800]], 4: [[250, 250], [950, 250], [250, 700], [950, 700], [400, 450], [800, 450]], 5: [[100, 400], [350, 250], [850, 250], [1100, 400], [350, 750], [850, 750]], 6: [[150, 150], [300, 450], [500, 750], [1000, 250], [900, 600], [1100, 800]], 7: [[200, 200], [1000, 200], [400, 400], [800, 400], [200, 750], [1000, 750]], 8: [[150, 300], [350, 700], [600, 400], [850, 700], [1050, 300], [600, 800]], 9: [[200, 250], [1000, 250], [200, 750], [1000, 750], [400, 600], [800, 600]], 10: [[175, 320], [375, 705], [1010, 350], [1030, 745], [470, 240], [735, 820]], 11: [[225, 220], [975, 220], [220, 680], [980, 680], [470, 770], [740, 330]], 12: [[160, 290], [1040, 290], [310, 700], [890, 700], [455, 370], [750, 370]]};
 // UPDATE TREE POSITIONS AND COLLISIONS
 function update_trees(current_level) {
     trees = level_trees[current_level].map(([x, y]) => world_point(x, y));
     tree_hitboxes = trees.map(([x, y]) => pygame.Rect((x - 40), (y - 40), 80, 85));
-
+    console.log("Level:", current_level, "Trees:", trees);
 }
 update_trees(1);
 // GRASS
@@ -242,6 +243,13 @@ quit_button = centered_button(650, 400, 80);
 music_bar = centered_button(330, 400, 30);
 effects_bar = centered_button(450, 400, 30);
 fullscreen_button = centered_button(550, 400, 70);
+// ADD THE NEW BUTTON HERE
+difficulty_button = centered_button(625, 400, 45);
+difficulties = ["Easy", "Normal", "Hard", "Nightmare"];
+difficulty_index = 1;
+difficulty_multipliers = [0.8, 1, 1.25, 1.5];
+// Difficulty stays fixed for each run, even if settings are changed.
+run_difficulty_index = difficulty_index;
 active_slider = null;
 fullscreen = false;
 display_error = "";
@@ -291,6 +299,8 @@ main_menu = true;
 last_save_time = 0;
 save_error = "";
 last_saved_settings = null;
+// BOOST UPGRADE COUNTER
+boost_upgrades = 0;
 // BOOST PARTICLES
 boost_particles = [];
 // BOSS FIREBALLS
@@ -298,6 +308,18 @@ fireballs = [];
 fireball_speed = 5;
 shoot_timer = 0;
 shoot_delay = 1500;
+// SPEED UPGRADE PRICE
+function speed_price() {
+    return (2 + ((normal_speed - 3) * 2));
+}
+// ENERGY UPGRADE PRICE
+function energy_price() {
+    return (2 + (Math.floor((max_boost - 100) / 50) * 2));
+}
+// BOOST UPGRADE PRICE
+function boost_price() {
+    return (2 + (boost_upgrades * 2));
+}
 
 // MAP SCALING
 function world_point(x, y) {
@@ -310,6 +332,12 @@ function centered_button(y, width, height) {
 
 // RESET GAME
 function reset_game() {
+    // START A NEW GAME WITH THE SELECTED DIFFICULTY
+    run_difficulty_index = difficulty_index;
+    bossAttackCount = 0;
+    restoreRunRecord();
+    enemy_move_remainder = 0.0;
+    enemy2_move_remainder = 0.0;
     fireballs.clear();
     shoot_timer = pygame.time.get_ticks();
     boost_particles.clear();
@@ -320,6 +348,7 @@ function reset_game() {
     normal_speed = 3;
     player_speed = 3;
     boost_speed = 6;
+    boost_upgrades = 0;
     enemy_speed = 2;
     enemy2_speed = 2;
     boost_energy = 100;
@@ -456,15 +485,7 @@ function draw_text(message, text_font, colour, position) {
 // DRAW BUTTON
 function draw_button(button, colour, message) {
     pygame.draw.rect(screen, colour, button, 0, 12);
-    // Keep long menu labels inside the button.
-    let fitFont = button_font;
-    while (fitFont.size > 18) {
-        const label = fitFont.render(message, true, white);
-        const rect = label.get_rect({center: button.center});
-        if (rect[0] >= button.x+10) break;
-        fitFont = makeFont(null, fitFont.size-1);
-    }
-    draw_text(message, fitFont, white, button.center);
+    draw_text(message, button_font, white, button.center);
 }
 
 // DRAW LEVEL PORTAL
@@ -476,7 +497,7 @@ function draw_portal() {
         pygame.draw.ellipse(screen, [180, 100, 255], portal);
         pygame.draw.ellipse(screen, [100, 40, 180], portal.inflate((-12), (-12)));
         pygame.draw.ellipse(screen, [210, 160, 255], portal.inflate((-40), (-30)));
-        draw_text("PORTAL OPEN!", button_font, yellow, [portal.centerx, (level === 9 ? portal.bottom + 18 : portal.y - 20)]);
+        draw_text("PORTAL OPEN!", button_font, yellow, [portal.centerx, (portal.y - 20)]);
     } else {
         pygame.draw.ellipse(screen, [85, 80, 90], portal);
         pygame.draw.ellipse(screen, [30, 25, 40], portal.inflate((-12), (-12)));
@@ -484,7 +505,7 @@ function draw_portal() {
         pygame.draw.circle(screen, [180, 150, 80], [portal.centerx, (portal.centery - 9)], 10, 4);
         pygame.draw.rect(screen, [180, 150, 80], [(portal.centerx - 12), portal.centery, 24, 20], 0, 3);
         coins_collected = (score - ((level - 1) * 5));
-        draw_text(`LOCKED: ${coins_collected}/5`, button_font, text_colour, [portal.centerx, (level === 9 ? portal.bottom + 18 : portal.y - 20)]);
+        draw_text(`LOCKED: ${coins_collected}/5`, button_font, text_colour, [portal.centerx, (portal.y - 20)]);
     }
 }
 
@@ -522,7 +543,7 @@ function draw_volume_bar(bar, volume, label) {
     draw_text(`${label}: ${Math.round((volume * 100))}%`, button_font, white, [bar.centerx, (bar.y - 40)]);
     pygame.draw.rect(screen, black, bar, 0, 10);
     if ((volume > 0)) {
-        pygame.draw.rect(screen, blue, [bar.x, bar.y, Math.round((bar.width * volume)), bar.height], 0, 10);
+        pygame.draw.rect(screen, [231, 185, 79], [bar.x, bar.y, Math.round((bar.width * volume)), bar.height], 0, 10);
     }
     pygame.draw.circle(screen, white, [(bar.x + Math.round((bar.width * volume))), bar.centery], 15);
 }
@@ -624,6 +645,12 @@ function handle_event(event) {
                 toggle_fullscreen();
                 click_sound.play();
                 save_settings();
+            } else // CHANGE DIFFICULTY FOR THE NEXT NEW GAME
+            if (difficulty_button.collidepoint(event.pos)) {
+                active_slider = null;
+                difficulty_index = ((difficulty_index + 1) % len(difficulties));
+                click_sound.play();
+                save_settings();
             } else // BACK
             if (back_button.collidepoint(event.pos)) {
                 active_slider = null;
@@ -687,32 +714,31 @@ function handle_event(event) {
                 start_time += (pygame.time.get_ticks() - shop_start_time);
                 shoot_timer = pygame.time.get_ticks();
                 save_progress();
-            } else if ((money >= 3)) {
-                // SPEED UPGRADE
-                if (speed_button.collidepoint(event.pos)) {
-                    normal_speed += 1;
-                    boost_speed = Math.max(boost_speed, (normal_speed + 1));
-                    money -= 3;
-                    click_sound.play();
-                } else // ENERGY UPGRADE
-                if (energy_button.collidepoint(event.pos)) {
-                    max_boost += 50;
-                    boost_energy = max_boost;
-                    money -= 3;
-                    click_sound.play();
-                } else // BOOST UPGRADE
-                if (boost_button.collidepoint(event.pos)) {
-                    boost_speed += 1;
-                    money -= 3;
-                    click_sound.play();
-                }
+            } else // SPEED UPGRADE
+            if ((speed_button.collidepoint(event.pos) && (money >= speed_price()))) {
+                money -= speed_price();
+                normal_speed += 1;
+                boost_speed = Math.max(boost_speed, (normal_speed + 1));
+                click_sound.play();
+            } else // ENERGY UPGRADE
+            if ((energy_button.collidepoint(event.pos) && (money >= energy_price()))) {
+                money -= energy_price();
+                max_boost += 50;
+                boost_energy = max_boost;
+                click_sound.play();
+            } else // BOOST UPGRADE
+            if ((boost_button.collidepoint(event.pos) && (money >= boost_price()))) {
+                money -= boost_price();
+                boost_speed += 1;
+                boost_upgrades += 1;
+                click_sound.play();
             }
         }
     }
 }
 
 function update_game() {
-    let before_x, before_y, direction, fireball, fireball_rect, i, keys, old_x, old_y, tree;
+    let before_x, before_y, direction, enemy2_step, enemy_step, fireball, fireball_rect, i, keys, multiplier, old_x, old_y, tree;
     // ==========================================
     // GAME MECHANICS
     // ==========================================
@@ -771,21 +797,27 @@ function update_game() {
                 }
             }
         }
+        // DIFFICULTY: CONVERT FRACTIONAL SPEED INTO WHOLE PIXEL STEPS
+        // Keeping leftover fractions makes movement smooth and avoids rounding errors.
+        multiplier = difficulty_multipliers[run_difficulty_index];
+        enemy_move_remainder += (enemy_speed * multiplier);
+        enemy_step = Math.trunc((enemy_move_remainder + 1e-09));
+        enemy_move_remainder -= enemy_step;
         // FIRST ENEMY MOVEMENT
         old_x = enemy.x;
         if ((enemy.centerx < player.centerx)) {
-            enemy.x += enemy_speed;
+            enemy.x += enemy_step;
         } else if ((enemy.centerx > player.centerx)) {
-            enemy.x -= enemy_speed;
+            enemy.x -= enemy_step;
         }
         if (((5 <= level && level <= 8) && enemy.colliderect(enemy2))) {
             enemy.x = old_x;
         }
         old_y = enemy.y;
         if ((enemy.centery < player.centery)) {
-            enemy.y += enemy_speed;
+            enemy.y += enemy_step;
         } else if ((enemy.centery > player.centery)) {
-            enemy.y -= enemy_speed;
+            enemy.y -= enemy_step;
         }
         if (((5 <= level && level <= 8) && enemy.colliderect(enemy2))) {
             enemy.y = old_y;
@@ -793,20 +825,23 @@ function update_game() {
         enemy.clamp_ip(screen.get_rect());
         // SECOND ENEMY MOVEMENT
         if ((5 <= level && level <= 8)) {
+            enemy2_move_remainder += (enemy2_speed * multiplier);
+            enemy2_step = Math.trunc((enemy2_move_remainder + 1e-09));
+            enemy2_move_remainder -= enemy2_step;
             old_x = enemy2.x;
             if ((enemy2.centerx < player.centerx)) {
-                enemy2.x += enemy2_speed;
+                enemy2.x += enemy2_step;
             } else if ((enemy2.centerx > player.centerx)) {
-                enemy2.x -= enemy2_speed;
+                enemy2.x -= enemy2_step;
             }
             if (enemy2.colliderect(enemy)) {
                 enemy2.x = old_x;
             }
             old_y = enemy2.y;
             if ((enemy2.centery < player.centery)) {
-                enemy2.y += enemy2_speed;
+                enemy2.y += enemy2_step;
             } else if ((enemy2.centery > player.centery)) {
-                enemy2.y -= enemy2_speed;
+                enemy2.y -= enemy2_step;
             }
             if (enemy2.colliderect(enemy)) {
                 enemy2.y = old_y;
@@ -824,6 +859,8 @@ function update_game() {
                 shoot_timer = pygame.time.get_ticks();
             }
         }
+        // NEW BOSS ATTACKS
+        if (level >= 10) shootNewBoss();
         // FIREBALL MOVEMENT
         for (fireball of fireballs.slice()) {
             fireball[0] = fireball[0].add(fireball[1]);
@@ -863,13 +900,19 @@ function update_game() {
         } else // ENTER UNLOCKED PORTAL
         if (((!game_over) && (score >= (level * 5)) && player.colliderect(portal))) {
             // VICTORY
-            if ((level === 9)) {
+            if (level === worldCount) {
                 game_won = true;
+                // SAVE PERSONAL BEST
+                if (((best_time === null) || (survival_time < best_time))) {
+                    best_time = survival_time;
+                    writeSave(bestTimeKey(), best_time);
+                }
                 clear_progress();
                 pygame.mixer.music.stop();
                 victory_sound.play();
             } else {
                 level += 1;
+                bossAttackCount = 0;
                 update_trees(level);
                 enemy.topleft = [100, 150];
                 enemy2.topleft = world_point(1000, 700);
@@ -905,11 +948,20 @@ function update_game() {
                 if ((level === 8)) {
                     enemy_speed = 3;
                     enemy2_speed = 4;
-                } else // LEVEL 9 - FINAL BOSS
+                } else // LEVEL 9 - VOID LORD
                 if ((level === 9)) {
                     enemy_speed = 4;
                     enemy.size = [100, 100];
                     enemy2.topleft = world_point(1000, 700);
+                } else if (level === 10) {
+                    // TIDEWARDEN — a fan of water magic
+                    enemy.size = [100,100]; enemy_speed = 3.2;
+                } else if (level === 11) {
+                    // IRON REGENT — radial clockwork volleys
+                    enemy.size = [100,100]; enemy_speed = 3.5;
+                } else if (level === 12) {
+                    // ASTRAL SOVEREIGN — alternating spread and radial barrages
+                    enemy.size = [112,112]; enemy_speed = 3.8;
                 }
                 respawn_coin();
                 save_progress();
@@ -919,6 +971,7 @@ function update_game() {
 }
 
 function draw_world() {
+    if (level >= 10) {drawExpansionWorld();return;}
     let brick_y, bushes, bx, by, cracks, cx, cy, dunes, dx, dy, flowers, fx, fy, glow, gx, gy, height, i, icicle_x, ix, iy, left_x, length, lx, ly, mx, my, ox, oy, palettes, patch_colour, ph, points, ponds, pw, px, py, right_x, rocks, rx, ry, shade, stones, stripe_y, sx, sy, tower_x, window_x;
     // ==========================================
     // LEVEL ENVIRONMENTS
@@ -1669,6 +1722,7 @@ function draw_obstacles() {
     // UNIQUE WORLD OBSTACLES
     // ==========================================
     for ([x, y] of trees) {
+        if (level >= 10) {drawExpansionObstacle(x,y);continue;}
         // LEVEL 1 - DETAILED TREES
         if ((level === 1)) {
             pygame.draw.ellipse(screen, [48, 85, 42], [(x - 33), (y + 30), 66, 24]);
@@ -1788,10 +1842,30 @@ function draw_scene() {
                 boost_particles.remove(particle);
             }
         }
+        if (level >= 10) drawBossWarning();
         // DRAW PLAYER
         draw_character(x, y);
+        // DRAW FIREBALLS
+        for (fireball of fireballs) {
+            fx = Math.trunc(fireball[0].x);
+            fy = Math.trunc(fireball[0].y);
+            // PROJECTILE COLOUR FOR EACH BOSS
+            if (level >= 10) {drawNewProjectile(fx,fy);}
+            else if ((level === 9)) {
+                pygame.draw.circle(screen, [65, 10, 100], [fx, fy], 18);
+                pygame.draw.circle(screen, [130, 30, 220], [fx, fy], 13);
+                pygame.draw.circle(screen, [190, 80, 255], [fx, fy], 9);
+                pygame.draw.circle(screen, [240, 200, 255], [fx, fy], 5);
+            } else {
+                pygame.draw.circle(screen, [130, 30, 10], [fx, fy], 18);
+                pygame.draw.circle(screen, [255, 60, 0], [fx, fy], 13);
+                pygame.draw.circle(screen, [255, 150, 0], [fx, fy], 9);
+                pygame.draw.circle(screen, [255, 240, 150], [fx, fy], 5);
+            }
+        }
         // BOSS DESIGN
-        if (((level === 4) || (level === 9))) {
+        if (level >= 10) {drawNewBoss();}
+        else if (((level === 4) || (level === 9))) {
             // FINAL BOSS AURA
             if ((level === 9)) {
                 pulse = Math.trunc((8 * math.sin((pygame.time.get_ticks() / 200))));
@@ -1843,23 +1917,6 @@ function draw_scene() {
             pygame.draw.polygon(screen, black, [[(e2x + 10), (e2y + 5)], [(e2x + 10), (e2y - 10)], [(e2x + 20), (e2y + 5)]]);
             pygame.draw.polygon(screen, black, [[(e2x + 30), (e2y + 5)], [(e2x + 40), (e2y - 10)], [(e2x + 40), (e2y + 5)]]);
         }
-        // DRAW FIREBALLS
-        for (fireball of fireballs) {
-            fx = Math.trunc(fireball[0].x);
-            fy = Math.trunc(fireball[0].y);
-            // LEVEL 9 - PURPLE FIREBALLS
-            if ((level === 9)) {
-                pygame.draw.circle(screen, [65, 10, 100], [fx, fy], 18);
-                pygame.draw.circle(screen, [130, 30, 220], [fx, fy], 13);
-                pygame.draw.circle(screen, [190, 80, 255], [fx, fy], 9);
-                pygame.draw.circle(screen, [240, 200, 255], [fx, fy], 5);
-            } else {
-                pygame.draw.circle(screen, [130, 30, 10], [fx, fy], 18);
-                pygame.draw.circle(screen, [255, 60, 0], [fx, fy], 13);
-                pygame.draw.circle(screen, [255, 150, 0], [fx, fy], 9);
-                pygame.draw.circle(screen, [255, 240, 150], [fx, fy], 5);
-            }
-        }
         // DRAW COIN
         if ((score < (level * 5))) {
             draw_coin();
@@ -1868,14 +1925,18 @@ function draw_scene() {
     // GAME OVER SCREEN
     if (game_over) {
         draw_text("GAME OVER!", font, text_colour, [CENTER_X, (330 + MENU_Y)]);
-        draw_text(`Coins collected: ${score}/45`, button_font, text_colour, [CENTER_X, (410 + MENU_Y)]);
+        draw_text(`Coins collected: ${score}/${coinGoal}`, button_font, text_colour, [CENTER_X, (410 + MENU_Y)]);
     }
     // VICTORY SCREEN
     if (game_won) {
         screen.fill([20, 35, 25]);
         draw_text("YOU WIN!", font, yellow, [CENTER_X, (250 + MENU_Y)]);
-        draw_text("YOU ESCAPED THE FINAL BOSS LEVEL!!!!", button_font, white, [CENTER_X, (330 + MENU_Y)]);
-        draw_text(`Final time: ${survival_time}s`, button_font, white, [CENTER_X, (390 + MENU_Y)]);
+        draw_text("YOU ESCAPED ALL TWELVE WORLDS!", button_font, white, [CENTER_X, (330 + MENU_Y)]);
+        draw_text(`${difficulties[run_difficulty_index]} · Final time: ${survival_time}s`, button_font, white, [CENTER_X, (390 + MENU_Y)]);
+        // PERSONAL BEST TIME
+        if ((best_time !== null)) {
+            draw_text(`Personal best: ${best_time}s`, button_font, yellow, [CENTER_X, (435 + MENU_Y)]);
+        }
         text_colour = white;
     }
     // RESTART AND MENU BUTTONS
@@ -1884,16 +1945,20 @@ function draw_scene() {
         draw_button(menu_button, tree_green, "MAIN MENU");
     }
     // GAME STATS
-    for ([message, pos] of [[`Time: ${survival_time}s`, [10, 10]], [`Coins: ${score}/45`, [10, 50]], [`High Score: ${high_score}`, [(WIDTH - 250), 10]], [`Money: ${money}`, [(WIDTH - 250), 50]]]) {
+    for ([message, pos] of [[`Time: ${survival_time}s`, [10, 10]], [`Coins: ${score}/${coinGoal}`, [10, 50]], [`High Score: ${high_score}`, [(WIDTH - 250), 10]], [`Money: ${money}`, [(WIDTH - 250), 50]]]) {
         screen.blit(timer_font.render(message, true, text_colour), pos);
     }
     // LEVEL TEXT
-    if ((level === 9)) {
-        draw_text("FINAL BOSS!", timer_font, [255, 80, 80], [CENTER_X, 25]);
+    if (level >= 9) {
+        draw_text(`Level ${level}: ${bossNames[level]}`, timer_font, level>=10?bossAccent[level]:[221,135,255], [CENTER_X, 25]);
     } else if ((level === 4)) {
         draw_text("BOSS LEVEL!", timer_font, [255, 80, 80], [CENTER_X, 25]);
     } else {
         draw_text(`Level: ${level}`, timer_font, text_colour, [CENTER_X, 25]);
+    }
+    if (level>=10 && !game_over && !game_won && !main_menu && !shop_open && !paused && !customize_menu && !settings_menu) {
+        const warning=performance.now()-shoot_timer>=bossAttacks[level].delay-bossAttacks[level].warning;
+        draw_text(warning?"ATTACK INCOMING":worldNames[level],merchant_font,warning?bossAccent[level]:text_colour,[CENTER_X,103]);
     }
     // BOOST BAR
     pygame.draw.rect(screen, black, [10, 100, 200, 25], 0, 8);
@@ -1940,13 +2005,13 @@ function draw_scene() {
         draw_text(`Speed: ${normal_speed}`, timer_font, white, [180, (350 + MENU_Y)]);
         draw_text(`Boost Speed: ${boost_speed}`, timer_font, white, [180, (490 + MENU_Y)]);
         // SHOP BUTTONS
-        draw_button(speed_button, tree_green, "Speed +1 | 3 coins");
-        draw_button(energy_button, tree_green, "Energy +50 | 3 coins");
-        draw_button(boost_button, tree_green, "Boost speed +1 | 3 coins");
+        draw_button(speed_button, tree_green, `Speed +1 | ${speed_price()} coins`);
+        draw_button(energy_button, tree_green, `Energy +50 | ${energy_price()} coins`);
+        draw_button(boost_button, tree_green, `Boost speed +1 | ${boost_price()} coins`);
         draw_button(continue_button, blue, "CONTINUE");
         draw_text(`Next level: ${level}`, button_font, white, [CENTER_X, (650 + MENU_Y)]);
-        if (((level === 4) || (level === 9))) {
-            draw_text("BOSS APPROACHING!", button_font, [255, 80, 80], [CENTER_X, (720 + MENU_Y)]);
+        if (isBoss(level)) {
+            draw_text(level>=10?`${bossNames[level]} · ${bossAttacks[level].name}`:"BOSS APPROACHING!", button_font, level>=10?bossAccent[level]:[255,80,80], [CENTER_X, (720 + MENU_Y)]);
         }
     }
     // ==========================================
@@ -2047,7 +2112,7 @@ function draw_scene() {
         // TITLE
         draw_text("SURVIE!", title_font, black, [(CENTER_X + 5), (155 + MENU_Y)]);
         draw_text("SURVIE!", title_font, yellow, [CENTER_X, (150 + MENU_Y)]);
-        draw_text("Nine levels. One escape.", button_font, white, [CENTER_X, (240 + MENU_Y)]);
+        draw_text("Twelve worlds. One escape.", button_font, white, [CENTER_X, (240 + MENU_Y)]);
         mouse = game_mouse(pygame.mouse.get_pos());
         // CONTINUE AND NEW GAME
         if (save_file.exists()) {
@@ -2059,7 +2124,7 @@ function draw_scene() {
         // QUIT
         draw_button(quit_button, (quit_button.collidepoint(mouse) ? [210, 65, 65] : red), "QUIT");
         draw_button(customize_button, blue, "CUSTOMIZE CHARACTER");
-        draw_button(settings_button, blue, "SETTINGS");
+        draw_button(settings_button, [120, 40, 180], "SETTINGS");
         // CONTROLS
         draw_text("Joystick / WASD to move | BOOST / SHIFT", button_font, white, [CENTER_X, (770 + MENU_Y)]);
         // HIGH SCORE
@@ -2212,8 +2277,37 @@ function draw_scene() {
     // SETTINGS MENU
     // ==========================================
     if (settings_menu) {
-        screen.fill([25, 45, 36]);
+        // SETTINGS BACKGROUND
+        screen.fill([21, 17, 33]);
+        // PANEL SHADOW
+        pygame.draw.rect(screen, [10, 8, 18], [(CENTER_X - 290), (230 + MENU_Y), 600, 450], 0, 25);
+        // MAIN PANEL
+        pygame.draw.rect(screen, [40, 33, 57], [(CENTER_X - 300), (220 + MENU_Y), 600, 450], 0, 25);
+        // GOLDEN PANEL BORDER
+        pygame.draw.rect(screen, [160, 125, 70], [(CENTER_X - 300), (220 + MENU_Y), 600, 450], 3, 25);
         draw_text("SETTINGS", font, yellow, [CENTER_X, (150 + MENU_Y)]);
+        // GLOWING MAGIC CRYSTALS
+        for (cx of [(CENTER_X - 440), (CENTER_X + 440)]) {
+            cy = (450 + MENU_Y);
+            // PULSING ANIMATION
+            pulse = Math.trunc((10 * math.sin((pygame.time.get_ticks() / 400))));
+            // MAGICAL AURA
+            glow = pygame.Surface([240, 240], pygame.SRCALPHA);
+            pygame.draw.circle(glow, [140, 40, 255, 20], [120, 120], (105 + pulse));
+            pygame.draw.circle(glow, [160, 60, 255, 35], [120, 120], (80 + pulse));
+            pygame.draw.circle(glow, [190, 100, 255, 50], [120, 120], (55 + pulse));
+            screen.blit(glow, [(cx - 120), (cy - 120)]);
+            // CRYSTAL PLATFORM
+            pygame.draw.ellipse(screen, [45, 30, 65], [(cx - 65), (cy + 100), 130, 35]);
+            // FLOATING ANIMATION
+            fy = (cy + pulse);
+            // MAIN CRYSTAL
+            pygame.draw.polygon(screen, [120, 45, 190], [[cx, (fy - 110)], [(cx + 40), (fy - 40)], [(cx + 25), (fy + 50)], [cx, (fy + 80)], [(cx - 25), (fy + 50)], [(cx - 40), (fy - 40)]]);
+            // BRIGHT CRYSTAL SIDE
+            pygame.draw.polygon(screen, [195, 115, 255], [[cx, (fy - 110)], [(cx + 40), (fy - 40)], [cx, (fy + 80)]]);
+            // CRYSTAL REFLECTION
+            pygame.draw.polygon(screen, [235, 200, 255], [[cx, (fy - 100)], [(cx + 15), (fy - 40)], [cx, (fy + 10)]]);
+        }
         // BACKGROUND MUSIC SLIDER
         draw_volume_bar(music_bar, music_volume, "Background music");
         // GAME SOUND EFFECTS SLIDER
@@ -2224,6 +2318,9 @@ function draw_scene() {
         } else {
             draw_button(fullscreen_button, red, "FULLSCREEN: OFF");
         }
+        // DIFFICULTY BUTTON
+        draw_button(difficulty_button, [100, 55, 150], `Difficulty: ${difficulties[difficulty_index]}`);
+        draw_text("Applies to new games", merchant_font, white, [CENTER_X, (706 + MENU_Y)]);
         draw_button(back_button, blue, "BACK");
         if (display_error) {
             draw_text(display_error, button_font, white, [CENTER_X, (850 + MENU_Y)]);
@@ -2240,6 +2337,422 @@ function draw_scene() {
         draw_button(pause_menu_button, red, "MAIN MENU");
         draw_text("Press RESUME or ESC to continue", button_font, white, [CENTER_X, (700 + MENU_Y)]);
     }
+}
+// ========================================================
+// THREE NEW BOSS WORLDS — Survie! 12-world expansion
+// All scenery is original vector artwork drawn in the existing game style.
+// ========================================================
+const worldCount = 12, coinGoal = worldCount * 5;
+const bossNames = {
+  4:"Cave Overlord", 9:"Void Lord", 10:"Tidewarden",
+  11:"Iron Regent", 12:"Astral Sovereign"
+};
+const worldNames = [
+  "", "Forest", "Dark Forest", "Snow Forest", "Purple Cave",
+  "Blue Forest", "Desert", "Ice World", "Lava World", "Void Temple",
+  "Sunken Sanctum", "Clockwork Citadel", "Astral Throne"
+];
+const bossAccent = {
+  10:[98,238,226], 11:[255,190,84], 12:[205,137,255]
+};
+const bossAttacks = {
+  10:{delay:2200, warning:550, speed:5.2, name:"Tidal fan"},
+  11:{delay:2450, warning:650, speed:4.7, name:"Clockwork burst"},
+  12:{delay:2050, warning:600, speed:5.3, name:"Astral barrage"}
+};
+let bossAttackCount = 0;
+const isBoss = l => l===4||l>=9;
+function bestTimeKey(){return "besttime12."+run_difficulty_index}
+function restoreRunRecord(){
+  const value=readSave(bestTimeKey());
+  best_time=typeof value==="number"&&Number.isFinite(value)&&value>=0?value:null;
+}
+function bossAngles(){
+  const angle=Math.atan2(player.centery-enemy.centery,player.centerx-enemy.centerx);
+  if(level===10) return [-.32,0,.32].map(a=>angle+a);
+  if(level===11) return Array.from({length:8},(_,i)=>angle+Math.PI/8+i*Math.PI/4);
+  return bossAttackCount%2===0?[-.55,-.27,0,.27,.55].map(a=>angle+a):
+    Array.from({length:10},(_,i)=>angle+Math.PI/10+i*Math.PI/5);
+}
+function shootNewBoss(){
+  const cfg=bossAttacks[level];
+  if(!cfg) return;
+  if(performance.now()-shoot_timer < cfg.delay) return;
+  for(const a of bossAngles()){
+    const s=cfg.speed*(run_difficulty_index===0?.85:run_difficulty_index===3?1.12:1);
+    fireballs.push([new Vec(enemy.center),new Vec([Math.cos(a)*s,Math.sin(a)*s])]);
+  }
+  bossAttackCount++;
+  shoot_timer=performance.now();
+}
+function drawBossWarning(){
+  const cfg=bossAttacks[level];
+  if(!cfg || shop_open || paused || game_over || game_won) return;
+  const elapsed=performance.now()-shoot_timer;
+  if(elapsed<cfg.delay-cfg.warning) return;
+  const progress=clamp((elapsed-cfg.delay+cfg.warning)/cfg.warning,0,1);
+  const x=enemy.centerx,y=enemy.centery,colour=bossAccent[level];
+  const ctx=screen.ctx;
+  ctx.save();
+  ctx.globalAlpha=.35+progress*.45;
+  ctx.setLineDash([12,10]);
+  for(const a of bossAngles()) line(colour,[x,y],[x+Math.cos(a)*215,y+Math.sin(a)*215],4);
+  ctx.setLineDash([]);
+  circle(colour,[x,y],64+progress*10,3);
+  ctx.restore();
+}
+function drawNewProjectile(x,y){
+  const c=bossAccent[level];
+  circle([...c,32],[x,y],22);
+  circle([...c,70],[x,y],18);
+  circle(c,[x,y],13);
+  circle([250,248,255],[x,y],6);
+  if(level===11){
+    const t=performance.now()/200;
+    for(let i=0;i<4;i++){
+      const a=i*Math.PI/2+t;
+      line(c,[x+Math.cos(a)*10,y+Math.sin(a)*10],[x+Math.cos(a)*18,y+Math.sin(a)*18],5);
+    }
+  } else if(level===12){
+    poly(c,[[x,y-19],[x+9,y],[x,y+19],[x-9,y]]);
+    circle([255,246,218],[x,y],5);
+  }
+}
+
+// Reusable primitives for the hand-drawn game worlds.
+const rr=(c,r,w=0,rad=0)=>draw.rect(screen,c,r,w,rad);
+const circle=(c,p,r,w=0)=>draw.circle(screen,c,p,r,w);
+const ellipse=(c,r,w=0)=>draw.ellipse(screen,c,r,w);
+const poly=(c,p,w=0)=>draw.polygon(screen,c,p,w);
+const line=(c,a,b,w=1)=>draw.line(screen,c,a,b,w);
+const glowAt=(x,y,r,c)=>{
+  const ctx=screen.ctx, grad=ctx.createRadialGradient(x,y,0,x,y,r);
+  grad.addColorStop(0,color([...c,70]));grad.addColorStop(.45,color([...c,26]));grad.addColorStop(1,color([...c,0]));
+  ctx.save();ctx.fillStyle=grad;ctx.fillRect(x-r,y-r,r*2,r*2);ctx.restore();
+};
+function seeded(seed){
+  let n=seed>>>0;
+  return ()=>((n=(Math.imul(n,1664525)+1013904223)>>>0)/4294967296);
+}
+function worldGradient(top,bottom,center){
+  const ctx=screen.ctx,g=ctx.createLinearGradient(0,0,0,HEIGHT);
+  g.addColorStop(0,color(top));g.addColorStop(1,color(bottom));ctx.fillStyle=g;ctx.fillRect(0,0,WIDTH,HEIGHT);
+  glowAt(CENTER_X,HEIGHT*.53,720,center);
+}
+function frameBorder(c){
+  rr([...c,42],[28,132,WIDTH-56,HEIGHT-159],3,24);
+  rr([...c,20],[39,143,WIDTH-78,HEIGHT-181],1,20);
+  for(const x of [51,WIDTH-51])for(const y of [155,HEIGHT-45]){
+    poly(c,[[x,y-9],[x+9,y],[x,y+9],[x-9,y]]);
+  }
+}
+function diamond(x,y,w,h,c,side){
+  poly(c,[[x,y-h],[x+w,y],[x,y+h],[x-w,y]]);
+  if(side)poly(side,[[x,y-h],[x+w,y],[x,y+h]]);
+}
+function pillar(x,y,body,light,trim){
+  ellipse([4,13,22,140],[x-42,y+32,84,21]);
+  rr(body,[x-27,y-30,54,67],0,4);rr(light,[x-22,y-25,12,56],0,2);
+  rr(trim,[x-35,y-35,70,12],0,3);rr(trim,[x-35,y+28,70,11],0,3);
+  line([210,255,255,65],[x+12,y-27],[x+12,y+25],2);
+  diamond(x,y-5,10,15,trim,light);
+}
+function drawGear(x,y,r,teeth,c,inner,theta=0){
+  const pts=[];
+  for(let i=0;i<teeth*4;i++){
+    const a=theta+i*Math.PI*2/(teeth*4),rad=(i%4===0||i%4===3)?r*.82:r;
+    pts.push([x+Math.cos(a)*rad,y+Math.sin(a)*rad]);
+  }
+  poly(c,pts);poly([8,12,24,125],pts,2);
+  circle(inner,[x,y],r*.72);circle(c,[x,y],r*.65,3);circle(c,[x,y],r*.22);
+  for(let i=0;i<5;i++){
+    const a=theta+i*Math.PI*2/5;
+    line(c,[x+Math.cos(a)*r*.23,y+Math.sin(a)*r*.23],[x+Math.cos(a)*r*.67,y+Math.sin(a)*r*.67],Math.max(3,r*.13));
+  }
+  circle(inner,[x,y],r*.105);
+}
+function drawCoral(x,y,size,c){
+  const tip=(dx,dy)=>[x+dx*size,y+dy*size];
+  ellipse([3,24,35,130],[x-size*.7,y-3,size*1.4,14]);
+  line(c,tip(0,0),tip(0,-1),size*.14);
+  for(let side of [-1,1]){
+    line(c,tip(0,-.35),tip(side*.35,-.65),size*.12);
+    line(c,tip(side*.35,-.65),tip(side*.42,-.95),size*.095);
+    line(c,tip(0,-.65),tip(side*.22,-.88),size*.09);
+    circle([255,213,167,160],tip(side*.42,-.95),size*.055);
+  }
+  circle([255,231,184,180],tip(0,-1),size*.055);
+}
+function drawSunkenWorld(){
+  worldGradient([9,37,48],[8,60,62],[26,142,143]);
+  const rng=seeded(10);
+  // Worn stone mosaic, turquoise seams.
+  for(let y=145;y<HEIGHT;y+=84){
+    for(let x=-45;x<WIDTH;x+=125){
+      const offset=(Math.floor(y/84)%2)*62, val=Math.floor(rng()*12);
+      rr([18+val,56+val,65+val,125],[x+offset,y,121,80],0,8);
+      line([84,159,153,25],[x+offset+8,y+5],[x+offset+107,y+5],2);
+      if(rng()<.13)line([8,32,41,160],[x+offset+40,y+18],[x+offset+62,y+46],2);
+    }
+  }
+  // Sunken monument: two columns, carved emerald arch, pearl emblem.
+  const x=CENTER_X,y=493;
+  ellipse([5,29,39,170],[x-245,y+77,490,130]);
+  ellipse([25,99,104],[x-225,y+60,450,125]);ellipse([62,137,136],[x-208,y+55,416,107]);
+  ellipse([141,235,217,130],[x-188,y+66,376,83],3);
+  rr([22,61,72],[x-184,y-94,368,172],0,20);
+  poly([45,103,103],[[x-204,y-94],[x,y-211],[x+204,y-94]]);
+  poly([90,168,155],[[x-181,y-100],[x,y-190],[x+181,y-100]],4);
+  rr([6,30,43],[x-68,y-79,136,157],0,65);
+  rr([104,193,177],[x-68,y-79,136,157],5,65);
+  glowAt(x,y-40,114,[52,230,218]);
+  ellipse([74,161,155,190],[x-42,y-22,84,25],2);
+  diamond(x,y-50,20,36,[110,223,199],[210,255,231]);
+  for(const sx of [-1,1]){
+    pillar(x+sx*126,y+24,[43,100,104],[82,151,145],[111,184,164]);
+    drawCoral(x+sx*202,y+45,66,[215,127,99]);
+    line([116,205,186,100],[x+sx*128,y-40],[x+sx*168,y-74],3);
+  }
+  for(let i=0;i<29;i++){
+    const a=rng()*Math.PI*2,r=290+rng()*280;
+    const px=x+Math.cos(a)*r,py=y+Math.sin(a)*r*.72;
+    if(px<80||px>WIDTH-80||py<160||py>HEIGHT-30)continue;
+    if(i%3===0)drawCoral(px,py,22+rng()*30,i%2?[91,178,163]:[202,120,115]);
+    else{ellipse([69,126,126,155],[px-10,py-5,20,12]);ellipse([160,208,187,120],[px-8,py-4,9,5]);}
+  }
+  // Sunken anchor and giant open pearl shell: quiet landmarks off the center lane.
+  const ax=274,ay=535;
+  ellipse([4,27,34,120],[ax-68,ay+35,136,18]);
+  circle([84,141,139],[ax,ay-46],14,7);
+  line([82,131,132],[ax,ay-32],[ax,ay+42],15);
+  line([162,171,153],[ax-4,ay-28],[ax-4,ay+29],4);
+  line([83,139,138],[ax-40,ay-9],[ax+40,ay-9],11);
+  const pts=Array.from({length:13},(_,i)=>{const a=i*Math.PI/12;return [ax+Math.cos(a)*57,ay+Math.sin(a)*36+8]});
+  draw.lines(screen,[83,139,138],false,pts,11);
+  poly([124,172,160],[[ax-58,ay+9],[ax-72,ay-10],[ax-39,ay+3]]);
+  poly([124,172,160],[[ax+58,ay+9],[ax+72,ay-10],[ax+39,ay+3]]);
+  const sx=1326,sy=520;
+  ellipse([7,41,46,150],[sx-80,sy+40,160,29]);
+  ellipse([121,93,106],[sx-73,sy-13,146,69]);
+  for(let i=0;i<9;i++){
+    const a=Math.PI+i*Math.PI/8;
+    const px=sx+Math.cos(a)*74, py=sy+Math.sin(a)*76;
+    line([205,148,150],[sx,sy+17],[px,py],8);
+  }
+  circle([204,222,210],[sx,sy+7],25);circle([250,250,231],[sx-7,sy],12);
+  glowAt(sx,sy,62,[129,244,218]);
+  for(let i=0;i<45;i++){
+    const px=110+rng()*(WIDTH-220),py=170+rng()*(HEIGHT-205);
+    if(Math.abs(px-x)<245&&Math.abs(py-y)<160)continue;
+    line([68,154,139,65],[px,py],[px+5,py-14],2);
+    line([68,154,139,65],[px+4,py],[px-3,py-10],2);
+  }
+  frameBorder([98,218,204]);
+}
+function drawClockworkWorld(){
+  worldGradient([38,28,30],[54,41,31],[135,89,37]);
+  const rng=seeded(11);
+  for(let y=140;y<HEIGHT;y+=90){
+    for(let x=0;x<WIDTH;x+=100){
+      const v=Math.floor(rng()*7);
+      rr([56+v,45+v,41+v,165],[x+3,y+3,94,84],0,6);
+      rr([144,98,58,65],[x+3,y+3,94,84],1,6);
+      for(const [a,b] of [[10,10],[90,78]])circle([185,139,79,115],[x+a,y+b],2.5);
+    }
+  }
+  // Pipes around outer playfield.
+  for(const side of [90,WIDTH-90]){
+    line([28,18,18],[side,151],[side,HEIGHT-45],24);
+    line([141,82,48],[side,151],[side,HEIGHT-45],16);
+    line([229,146,69],[side-5,151],[side-5,HEIGHT-45],3);
+    for(let y=190;y<HEIGHT-45;y+=128){rr([85,54,43],[side-19,y,38,21],0,3);rr([194,126,67],[side-17,y+2,34,5],0,2);}
+  }
+  // Giant clock face and concentric floor gears.
+  const x=CENTER_X,y=493;
+  ellipse([17,14,19,170],[x-259,y+76,518,110]);
+  drawGear(x,y,202,20,[116,74,45],[44,37,39]);
+  circle([195,131,64],[x,y],173,7);circle([65,43,33],[x,y],164);circle([248,198,115,125],[x,y],149,2);
+  for(let i=0;i<60;i++){
+    const a=i*Math.PI/30;
+    line(i%5===0?[255,204,120]:[144,105,66],[x+Math.cos(a)*140,y+Math.sin(a)*140],[x+Math.cos(a)*(i%5===0?120:132),y+Math.sin(a)*(i%5===0?120:132)],i%5===0?4:2);
+  }
+  for(let i=0;i<12;i++){
+    const a=(i-2)*Math.PI/6;
+    draw_text(String(i+1),merchant_font,[226,194,139],[x+Math.cos(a)*104,y+Math.sin(a)*104]);
+  }
+  for(const sx of [-1,1]){
+    rr([90,58,41],[x+sx*280-40,y-87,80,151],0,8);
+    rr([184,111,58],[x+sx*280-40,y-87,80,151],3,8);
+    for(let k=0;k<4;k++)rr([247,158,64,160],[x+sx*280-22,y-66+k*33,44,12],0,3);
+    drawGear(x+sx*280,y+110,48,10,[183,120,68],[48,38,37],.2);
+  }
+  // Inlaid mechanical channels and two banks of auxiliary cogs.
+  for(const sx of [-1,1]){
+    const bx=x+sx*485,by=y+35;
+    line([33,25,25],[bx,160],[bx,HEIGHT-55],15);
+    line([142,84,49],[bx,160],[bx,HEIGHT-55],7);
+    line([252,182,89,95],[bx-2,160],[bx-2,HEIGHT-55],2);
+    rr([76,49,39],[bx-85,by-74,170,155],0,18);
+    rr([178,114,62],[bx-85,by-74,170,155],3,18);
+    drawGear(bx-25,by-16,45,11,[128,83,56],[47,34,34],.24);
+    drawGear(bx+36,by+28,31,9,[190,127,66],[47,34,34],-.16);
+    circle([250,197,97],[bx-25,by-16],5);
+    circle([250,197,97],[bx+36,by+28],4);
+  }
+  frameBorder([232,174,90]);
+}
+function drawAstralWorld(){
+  worldGradient([13,15,42],[30,11,45],[81,49,139]);
+  const rng=seeded(12);
+  for(let i=0;i<270;i++){
+    const x=rng()*WIDTH,y=140+rng()*(HEIGHT-150),a=30+Math.round(rng()*100);
+    circle([188,193,253,a],[x,y],rng()<.1?2:1);
+  }
+  for(let i=0;i<8;i++){
+    const x=110+rng()*(WIDTH-220),y=180+rng()*(HEIGHT-235);
+    glowAt(x,y,160,[89,89,215]);
+  }
+  const x=CENTER_X,y=498;
+  // Constellation floor: stars, orbit rings, moon phases.
+  ellipse([150,119,255,65],[x-490,y-240,980,480],2);
+  ellipse([209,173,255,90],[x-410,y-205,820,410],2);
+  ellipse([236,202,128,100],[x-315,y-160,630,320],3);
+  ellipse([37,24,68,185],[x-240,y-113,480,250]);
+  ellipse([168,113,224,110],[x-240,y-113,480,250],4);
+  ellipse([229,193,126,150],[x-207,y-91,414,205],2);
+  for(let i=0;i<12;i++){
+    const a=i*Math.PI/6,px=x+Math.cos(a)*379,py=y+Math.sin(a)*190;
+    diamond(px,py,8,13,[205,176,249,180],[255,224,160,230]);
+    const b=a+Math.PI/6;line([159,127,243,48],[px,py],[x+Math.cos(b)*379,y+Math.sin(b)*190],2);
+  }
+  // Celestial throne, low enough to preserve a clear portal entrance.
+  const ty=y-14;
+  ellipse([4,5,21,170],[x-179,ty+78,358,67]);
+  for(let i=0;i<4;i++)rr([63+i*10,39+i*6,103+i*10],[x-153+i*12,ty+58-i*14,306-i*24,25],0,4);
+  poly([51,34,88],[[x-102,ty+61],[x-111,ty-115],[x,ty-203],[x+111,ty-115],[x+102,ty+61]]);
+  poly([200,159,92],[[x-102,ty+61],[x-111,ty-115],[x,ty-203],[x+111,ty-115],[x+102,ty+61]],5);
+  rr([82,46,137],[x-60,ty-53,120,113],0,10);
+  glowAt(x,ty-110,115,[160,99,240]);diamond(x,ty-111,33,54,[112,60,205],[226,177,255]);
+  for(const sx of [-1,1]){
+    diamond(x+sx*145,ty-38,28,73,[126,86,207],[222,193,255]);
+    rr([177,136,78],[x+sx*145-33,ty+39,66,12],0,3);
+    circle([255,218,137],[x+sx*145,ty-108],4);
+  }
+  // Astral observatories: orbiting planets and constellation inlays.
+  for(const sx of [-1,1]){
+    const bx=x+sx*505,by=y+30;
+    ellipse([191,160,249,70],[bx-95,by-64,190,128],2);
+    ellipse([191,160,249,45],[bx-112,by-33,224,66],2);
+    ellipse([28,19,53],[bx-72,by+44,144,36]);
+    circle([77,51,133],[bx,by],45);circle([134,103,205],[bx-8,by-7],34);
+    const ctx=screen.ctx;ctx.save();ctx.translate(bx,by);ctx.rotate(-.30*sx);
+    ellipse([244,201,133,150],[-78,-16,156,32],4);ctx.restore();
+    glowAt(bx,by,91,[137,101,237]);circle([255,221,165],[bx+sx*77,by-27],6);
+    for(let i=0;i<5;i++){
+      const xx=bx-64+i*32,yy=by+117+Math.sin(i*1.6)*12;
+      diamond(xx,yy,5,8,[209,183,250,125],[252,217,163,165]);
+      if(i)line([194,156,245,65],[xx-32,by+117+Math.sin((i-1)*1.6)*12],[xx,yy],1);
+    }
+  }
+  frameBorder([185,146,255]);
+}
+function drawExpansionWorld(){
+  text_colour=[244,249,255];
+  shadow=[10,16,30,135];
+  bg=level===10?[12,50,59]:level===11?[51,39,33]:[24,16,46];
+  if(level===10)drawSunkenWorld();else if(level===11)drawClockworkWorld();else drawAstralWorld();
+}
+function drawExpansionObstacle(x,y){
+  if(level===10){
+    glowAt(x,y,65,[61,197,174]);
+    pillar(x,y,[41,102,107],[85,157,152],[150,202,166]);
+    drawCoral(x+27,y+37,30,[213,134,102]);
+  }else if(level===11){
+    ellipse([7,9,16,140],[x-42,y+25,84,30]);
+    rr([74,46,35],[x-30,y-25,60,65],0,8);
+    drawGear(x,y,39,10,[205,138,69],[72,45,38],.3);
+    circle([255,218,136],[x,y],7);
+  }else{
+    glowAt(x,y,70,[158,109,245]);
+    ellipse([8,8,28,170],[x-41,y+24,82,27]);
+    rr([58,43,93],[x-31,y+20,62,20],0,3);
+    diamond(x,y-9,24,44,[110,58,171],[211,164,255]);
+    diamond(x-23,y+9,13,25,[91,54,151],[176,122,230]);
+    diamond(x+24,y+12,13,23,[98,55,171],[226,173,255]);
+  }
+}
+function animateExpansionWorld(){
+  const t=performance.now()/1000,x=CENTER_X,y=493;
+  if(level===10){
+    const ctx=screen.ctx;
+    ctx.save();ctx.globalAlpha=.36;
+    for(let i=0;i<7;i++){
+      const px=150+i*215;
+      const grad=ctx.createLinearGradient(px,142,px+160,750);
+      grad.addColorStop(0,"rgba(134,240,229,.16)");grad.addColorStop(1,"rgba(134,240,229,0)");
+      ctx.fillStyle=grad;ctx.beginPath();ctx.moveTo(px+Math.sin(t*.7+i)*16,142);ctx.lineTo(px+50,142);ctx.lineTo(px+300,780);ctx.lineTo(px+160,780);ctx.closePath();ctx.fill();
+    }
+    ctx.restore();
+    for(let i=0;i<24;i++){
+      const bx=75+(i*137)%1450+Math.sin(t+i)*12,by=150+((i*97-t*23)%715+715)%715;
+      circle([150,240,232,100],[bx,by],3+i%5,1);
+    }
+  }else if(level===11){
+    for(const sx of [-1,1])drawGear(x+sx*280,y+110,39,10,[197,132,70],[55,38,37],t*.65*sx);
+    for(const [radius,angle,w] of [[103,t*.23-1.6,6],[133,t*.9,4]])line([255,215,132],[x,y],[x+Math.cos(angle)*radius,y+Math.sin(angle)*radius],w);
+    circle([255,210,132],[x,y],13);circle([93,54,42],[x,y],7);
+    for(let i=0;i<22;i++){
+      const a=t*.8+i*1.873,px=x+Math.cos(a)*(210+i%4*24),py=y+Math.sin(a)*(110+i%4*17);
+      circle([255,184,70,90+Math.round(100*Math.abs(Math.sin(t+i)))],[px,py],2+i%2);
+    }
+  }else{
+    for(let i=0;i<28;i++){
+      const a=t*.15+i*Math.PI*2/28,r=300+(i%3)*55;
+      const px=x+Math.cos(a)*r,py=y+Math.sin(a)*r*.48;
+      circle([188,136,255,70],[px,py],7);circle([255,223,173,225],[px,py],2.4);
+    }
+    glowAt(x,y-125,82+Math.sin(t*2)*8,[144,92,245]);
+  }
+}
+function drawNewBoss(){
+  const x=enemy.x,y=enemy.y,w=enemy.width,h=enemy.height,mid=x+w/2;
+  const c=bossAccent[level],t=performance.now()/1000;
+  glowAt(mid,y+h*.45,110+Math.sin(t*3)*7,c);
+  ellipse([5,12,23,160],[x-8,y+h-11,w+16,23]);
+  if(level===10){
+    // Tidewarden: split scale armor, pearl mask and fins.
+    poly([16,66,87],[[x+6,y+h],[x+12,y+46],[x+29,y+26],[x+w-29,y+26],[x+w-12,y+46],[x+w-6,y+h]]);
+    poly([37,139,143],[[x+8,y+51],[x-13,y+20],[x+27,y+31],[x+36,y+58]]);
+    poly([37,139,143],[[x+w-8,y+51],[x+w+13,y+20],[x+w-27,y+31],[x+w-36,y+58]]);
+    for(let i=0;i<3;i++){const sy=y+54+i*13;poly([66,162+i*13,161],[[mid-25,sy],[mid,sy+10],[mid+25,sy],[mid+22,sy+11],[mid,sy+20],[mid-22,sy+11]]);}
+    rr([8,34,51],[x+23,y+2,w-46,45],0,8);rr([92,183,177],[x+19,y-5,w-38,49],3,8);
+    poly([151,213,178],[[x+20,y+5],[x+25,y-18],[mid-10,y-4],[mid,y-28],[mid+10,y-4],[x+w-25,y-18],[x+w-20,y+5]]);
+    for(const dx of [-17,17])rr([216,255,245],[mid+dx-7,y+16,14,7],0,3);
+    diamond(mid,y+48,11,15,[82,241,209],[233,255,228]);
+  }else if(level===11){
+    // Iron Regent: bronze armored automaton and turning power core.
+    rr([52,44,48],[x+7,y+31,w-14,h-35],0,8);rr([183,114,54],[x+7,y+31,w-14,h-35],4,8);
+    for(const dx of [-1,1]){drawGear(mid+dx*37,y+48,20,8,[184,126,64],[52,38,35],t*2*dx);}
+    rr([99,65,41],[x+15,y-4,w-30,45],0,7);rr([242,181,96],[x+15,y-4,w-30,45],3,7);
+    rr([31,26,34],[x+25,y+9,w-50,20],0,4);
+    for(const dx of [-15,15])circle([255,204,86],[mid+dx,y+19],6);
+    rr([218,150,77],[mid-8,y-18,16,14],0,3);
+    drawGear(mid,y+68,25,10,[236,169,74],[44,37,39],t);
+    circle([255,230,142],[mid,y+68],9);
+  }else{
+    // Astral Sovereign: royal cloak, celestial mask and gold crown.
+    poly([53,24,97],[[mid-35,y+29],[mid+35,y+29],[x+w+8,y+h],[mid,y+h-7],[x-8,y+h]]);
+    poly([143,78,200],[[mid-30,y+39],[mid-46,y+h],[mid-14,y+h-6],[mid-1,y+56]]);
+    poly([106,48,162],[[mid+30,y+39],[mid+46,y+h],[mid+14,y+h-6],[mid+1,y+56]]);
+    rr([29,20,52],[mid-28,y+1,56,46],0,11);rr([193,146,244],[mid-28,y+1,56,46],3,11);
+    for(const dx of [-12,12])rr([255,238,182],[mid+dx-6,y+19,12,6],0,2);
+    poly([232,180,93],[[mid-32,y+4],[mid-37,y-19],[mid-15,y-6],[mid,y-34],[mid+15,y-6],[mid+37,y-19],[mid+32,y+4]]);
+    diamond(mid,y-12,7,14,[193,134,255],[255,228,180]);
+    line([232,179,93],[mid-31,y+40],[mid,y+63],5);line([232,179,93],[mid+31,y+40],[mid,y+63],5);
+    diamond(mid,y+64,13,19,[195,121,255],[255,226,250]);
+    circle([241,191,111,150],[mid,y+12],55,2);
+    for(let i=0;i<6;i++){const a=t+i*Math.PI/3;diamond(mid+Math.cos(a)*63,y+12+Math.sin(a)*42,4,8,[230,184,255],[255,243,185]);}
+  }
 }
 // =======================================================
 // MOBILE AND KEYBOARD CONTROLS
@@ -2286,7 +2799,7 @@ let cachedLevel=0,worldSurface=null,wasActive=false;
 function drawFrame(){
  if(level!==cachedLevel||!worldSurface){worldSurface=new Surface([WIDTH,HEIGHT]);const target=screen;screen=worldSurface;draw_world();screen=target;cachedLevel=level}
  screen.blit(worldSurface,[0,0]);
- if(!main_menu&&!customize_menu&&!settings_menu&&!shop_open&&!paused&&!game_won){draw_animated_landmarks();draw_snow();draw_obstacles()}
+ if(!main_menu&&!customize_menu&&!settings_menu&&!shop_open&&!paused&&!game_won){draw_animated_landmarks();if(level>=10)animateExpansionWorld();draw_snow();draw_obstacles()}
  draw_scene();
  const playing=active();touchLayer.classList.toggle('active',playing&&touchDevice);pauseEl.hidden=!playing;document.getElementById("full").hidden=playing&&touchDevice;
  if(wasActive&&!playing)resetInput();
